@@ -1,0 +1,23 @@
+name: Bug report
+description: Report bugs here.
+labels: [bug]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: "Describe the bug and how to reproduce it (level, display mode, 3D on or off, Old or New 3DS, version shown on the bottom screen)."
+    validations:
+      required: true
+
+ 
+  - type: dropdown
+    id: btarget
+    attributes:
+      label: "What is your build target?"
+      options:
+        - "Nintendo 3DS (.3dsx, Homebrew Launcher)"
+        - "Nintendo 3DS (.cia, installed)"
+        - "Emulator (Azahar)"
+        - "PC build (Windows/Linux/Mac)"
+    validations:
+      required: true

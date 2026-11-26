@@ -1,0 +1,37 @@
+.DS_Store
+*.dSYM
+/.vs/
+/packages/
+/saves/
+*.o
+/smw
+/build/
+/smw.sfc
+SDL2.dll
+/smw.exe
+/glsl-shaders/
+/dis/
+/work
+smw_assets.dat
+__pycache__
+/enhanced/
+*.sfc
+
+# --- smw3ds additions ---
+# User-supplied ROMs and anything derived from them must never be committed
+/roms/
+*.smc
+*.sfc
+*.dat
+# 3DS build outputs
+/build-3ds/
+*.3dsx
+*.cia
+*.smdh
+*.elf
+*.map
+# Local tool state
+/dist/
+/src/platform/3ds/build/
+/.tools/
+/src/platform/3ds/build-*/
