@@ -14,6 +14,16 @@ renderer draws the SNES picture on the GPU.
 **This repository contains no game data.** You need your own Super Mario World ROM; the
 build extracts what it needs from it on your computer.
 
+## Screenshots
+
+Both screens, in the *Widescreen* display mode with the menu's *LEVEL* theme.
+
+| Title screen | Yoshi's Island 2 as Luigi (All-Stars look) |
+|:---:|:---:|
+| ![Title screen](docs/images/title.png) | ![Yoshi's Island 2 as Luigi](docs/images/yi2-luigi.png) |
+| **Overworld with the menu open** | **The main map** |
+| ![Overworld with the menu open](docs/images/overworld-menu.png) | ![The main map](docs/images/mainmap.png) |
+
 ## Features
 
 - Runs at full speed on **Old and New 3DS / 2DS** (New 3DS models use the faster CPU mode).
@@ -120,4 +130,4 @@ The code is under the MIT License, like upstream; see [LICENSE.txt](LICENSE.txt)
 This is a fan project, not affiliated with or endorsed by Nintendo. *Super Mario World*,
 *Super Mario All-Stars*, Mario, Luigi and all related names, graphics, music and sounds
 are the property of Nintendo. The repository contains no ROMs and nothing extracted from
-them; you must supply your own legally obtained copy of the game.
+them (apart from the screenshots above, which show the game running); you must supply your own legally obtained copy of the game.
