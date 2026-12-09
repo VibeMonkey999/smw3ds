@@ -444,7 +444,16 @@ static void DrawFramePicture(int eye, C3D_Tex *tex, float v_top, float v_bottom,
   }
 }
 
+// Closing (HOME > close, or the power button): the HOME Menu has the GPU and gives it back
+// only to an app it resumes, so a frame now would wait forever for the GPU (the
+// program stuck on "Closing program...", issue 20261207-210339). Nothing is drawn then.
+bool Video_Closing(void) {
+  return aptShouldClose();
+}
+
 void Video_Present(enum DisplayMode mode) {
+  if (Video_Closing())
+    return;
   C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
   Gpu_ResetVertices();
   GSPGPU_FlushDataCache(g_frame, kTexW * kTexH * 4);
@@ -467,6 +476,8 @@ void Video_Present(enum DisplayMode mode) {
 }
 
 void Video_PresentBottomOnly(void) {
+  if (Video_Closing())
+    return;
   C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
   Gpu_ResetVertices();
   Gpu_BindQuadProgram();

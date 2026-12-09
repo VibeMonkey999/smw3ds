@@ -139,7 +139,10 @@ void BgWrite_Shutdown(void) {
   g_quit = true;
   LightLock_Unlock(&g_lock);
   LightEvent_Signal(&g_wake);
-  threadJoin(g_thread, U64_MAX);
-  threadFree(g_thread);
+  // The files still queued are written first (save states, the battery save); bounded, so
+  // a stuck SD card can't keep the program from closing (the thread is left to the end of
+  // the process then).
+  if (R_SUCCEEDED(threadJoin(g_thread, 10000000000ull)))
+    threadFree(g_thread);
   g_started = false;
 }

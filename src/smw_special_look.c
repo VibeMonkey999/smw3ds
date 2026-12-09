@@ -4,7 +4,7 @@
 // overworld palettes, the GFX31 sprite set (mask Koopas, Pumpkin Plants), yellow/blue
 // Koopas instead of green/red, and a few other cosmetic changes. The bit is also save
 // data (Funky's "beaten" bit) that the overworld reads, so it is never cleared: the
-// SMW_SPECIAL_WORLD_LOOK() test at those places (src/smw_rtl.h) asks this file instead.
+// SMW_SPECIAL_WORLD_LOOK(site) test at those places (src/smw_rtl.h) asks this file instead.
 //
 // The palettes, the GFX file and the Koopa IDs are all chosen when a map, level or room
 // loads. Changing the answer in the middle of a level would mix the two looks (mask-Koopa
@@ -22,10 +22,10 @@
 bool g_smw_special_look_option = true;
 static bool g_special_look_applied = true;
 
-bool SmwSpecialWorldLook(void) {
+bool SmwSpecialWorldLook(bool passed) {  // passed: the game's test (SMW_SPECIAL_WORLD_PASSED)
   if (misc_game_mode != 0x0E && misc_game_mode != 0x14)
     g_special_look_applied = g_smw_special_look_option;
-  return (ow_level_tile_settings[73] & 0x80) && g_special_look_applied;
+  return passed && g_special_look_applied;
 }
 
 #endif  // SMW_SPECIAL_WORLD_LOOK_OPTION

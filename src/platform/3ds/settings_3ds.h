@@ -32,6 +32,9 @@ typedef struct Settings {
   int volume;              // 0..100 % (everything)
   int music_volume;        // 0..100 %
   int sfx_volume;          // 0..100 % (sound effects)
+  int audio_core;          // [Sound] AudioCore: kAudioCore_* (a test; written back only if not auto)
+  int apu_code;            // [Sound] ApuCode: kApuCode_* (a test; written back only if not auto)
+  bool amk_driver_c;       // [Sound] AmkDriver: c (true, the default) or spc700 (a test)
   uint32_t map[kSnesBtn_Count];  // 3DS keys (KEY_*) that press each SNES button
   bool circle_pad;         // Circle Pad moves like the D-pad
   int deadzone;            // Circle Pad dead zone, % of full tilt
@@ -43,6 +46,13 @@ typedef struct Settings {
   bool allstars_luigi;     // Luigi's All-Stars art (if luigi_assets.dat is there), else original
   int menu_page;           // the menu page shown last (enum in menu_3ds.c)
   bool debug_live;         // hiding the menu (any page) keeps the DEBUG stats on screen
+  bool uberasm_off;        // [Menu] UberAsm = off: a hack's UberASM doesn't run (tests only, not saved)
+  bool amk_c_off;          // [Menu] AmkC = off: AddmusicK's 65816 routines emulated, not C (tests only, not saved)
+  bool cpu_cache_off;      // [Menu] CpuCache = off: a hack's 65816 code without the decode cache (tests only, not saved)
+  bool dma_fast_off;       // [Menu] DmaFast = off: DMA ($420B) through the per-cycle loop (tests only, not saved)
+  bool spc_cache_off;      // [Menu] SpcCache = off: the emulated SPC700 without its decode cache (tests only, not saved)
+  bool custom_blocks_off;  // [Menu] CustomBlocks = off: a hack's custom blocks don't run (tests only, not saved)
+  char test_poke[64];      // [Menu] TestPoke = N:ADDR=VAL,...: WRAM pokes in the Nth level frame (tests only, not saved)
   bool menu_while_playing; // the menu doesn't pause the game (touch only); off by default
   int menu_theme;          // the menu's look (menu_theme_3ds.h); default LEVEL
   bool screen_off;         // while playing: bottom screen off (default: the theme's picture)
@@ -58,7 +68,13 @@ typedef struct Settings {
   uint8_t cheat_flags;
   int cheat_power, cheat_item, cheat_yoshi, cheat_lives;
   int cheat_goto;          // GO TO: the level gone to last (level number), -1 none
+  // Where the game data came from (picker_3ds.c): a ROM's path ("sdmc:/roms/smw.sfc"),
+  // kSettingsRomBuiltIn, kSettingsRomDataFile, or "" (not picked yet: the first source
+  // found, as before the picker).
+  char rom[512];
 } Settings;
+#define kSettingsRomBuiltIn "built-in"   // smw_assets.dat inside the program (RomFS)
+#define kSettingsRomDataFile "data-folder"  // smw_assets.dat in the data folder
 // The cheats that are settings (the ON/OFF rows of the CHEATS page).
 enum { kCheatSettingFlags = 0x3F };
 enum { kMenuPages = 7 };
@@ -98,13 +114,17 @@ void Input_CancelCapture(void);
 bool Input_Capturing(void);
 bool Input_CaptureDone(uint32_t *keys, uint32_t *last);
 
-// states_3ds.c: save states in saves/state<N>.sav. The functions write a short result
-// message for the menu ("SAVED IN SLOT 3", "SLOT 3 IS EMPTY", ...).
+// states_3ds.c: save states in <save folder>/state<N>.sav (saves_3ds.c: per ROM). The
+// functions write a short result message for the menu ("SAVED IN SLOT 3", "SLOT 3 IS
+// EMPTY", ...).
 void States_Init(void);
 bool States_Save(int slot, char *msg, size_t n);
 bool States_Load(int slot, char *msg, size_t n);
 // Reset the game (title screen; the save files stay). Undoable like a load.
 bool States_Reset(char *msg, size_t n);
+// CHANGE ROM, after the new game data is loaded: the game from power-on (like a reset),
+// the undo copy of the game before only with `keep_undo` (the same data as before).
+bool States_Restart(bool keep_undo, char *msg, size_t n);
 bool States_CanUndoLoad(void);
 bool States_UndoIsReset(void);  // the undo would go back to before a reset (not a load)
 bool States_UndoLoad(char *msg, size_t n);

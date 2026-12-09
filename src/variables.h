@@ -761,7 +761,12 @@ extern uint8 ptr_layer2_is_bg;
 #define unusedram_copy_of_level_tileset_setting (*(uint8*)(g_ram+0x1932))
 #define misc_current_layer_being_processed (*(uint16*)(g_ram+0x1933))
 #define flag_restoresp1_tiles_after_mario_start (*(uint8*)(g_ram+0x1935))
+#ifdef SMW_UBERASM  // $1938, or the 255-sprites patch's table ($7FAF00, smw_uberasm.c)
+extern uint8 *g_sprites_load_status;
+#define sprites_load_status g_sprites_load_status
+#else
 #define sprites_load_status ((uint8*)(g_ram+0x1938))
+#endif
 #define misc_subscreen_exit_entrance_number_lo ((uint8*)(g_ram+0x19B8))
 #define misc_subscreen_exit_properties ((uint8*)(g_ram+0x19D8))
 #define misc_item_memory_bits ((uint8*)(g_ram+0x19F8))

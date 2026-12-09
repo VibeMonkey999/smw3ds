@@ -4,6 +4,15 @@
 #include "variables.h"
 #include "assets/smw_assets.h"
 #include "snes/snes.h"
+#include "smw_randomizer.h"
+#include "smw_uberasm.h"
+#include "smw_amk.h"
+#include "lm_old.h"  // LM_333, LM_TILEMAPS: Lunar Magic before 3.00 (SMW_LM_OLD)
+#ifdef SMW_LM_OLD
+#define LM_SKIPS_13CD_WRITE (g_lunar_magic && !LmOld_LevelLoad())  // 1.6x-2.5x: the game's write
+#else
+#define LM_SKIPS_13CD_WRITE g_lunar_magic
+#endif
 void (*kBufferScrollingTiles_Layer1_Main_PtrsLong058823[32])(void) = {
     &BufferScrollingTiles_Layer1,
     &BufferScrollingTiles_Layer1,
@@ -313,12 +322,28 @@ static const uint8 kGiveTimeBonusAndBonusStars_DATA_05CEC2[4] = { 0xa, 0x0, 0x64
 static const uint8 kGiveTimeBonusAndBonusStars_DATA_05CEC6[4] = { 0x1, 0x0, 0xa, 0x0,  };
 static const uint8 kLoadLevel_DATA_05D708[4] = { 0x0, 0x60, 0xc0, 0x0,  };
 static const uint8 kLoadLevel_DATA_05D70C[4] = { 0x60, 0x90, 0xc0, 0x0,  };
+#ifdef SMW_FIX_UPSTREAM_BUGS  // 16 entries in the ROM, 8-15 zero ($05:F000's high nibble indexes them)
+static const uint8 kLoadLevel_L2VertScrollSettings[16] = { 0x3, 0x1, 0x1, 0x0, 0x0, 0x2, 0x2, 0x1,  };
+static const uint8 kLoadLevel_L2HorzScrollSettings[16] = { 0x2, 0x2, 0x1, 0x0, 0x1, 0x2, 0x1, 0x0,  };
+#else
 static const uint8 kLoadLevel_L2VertScrollSettings[8] = { 0x3, 0x1, 0x1, 0x0, 0x0, 0x2, 0x2, 0x1,  };
 static const uint8 kLoadLevel_L2HorzScrollSettings[8] = { 0x2, 0x2, 0x1, 0x0, 0x1, 0x2, 0x1, 0x0,  };
+#endif
 static const uint8 kLoadLevel_DATA_05D730[16] = { 0x0, 0x30, 0x60, 0x80, 0xa0, 0xb0, 0xc0, 0xe0, 0x10, 0x30, 0x50, 0x60, 0x70, 0x90, 0x0, 0x0,  };
 static const uint8 kLoadLevel_DATA_05D740[16] = { 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1,  };
 static const uint8 kLoadLevel_DATA_05D750[8] = { 0x10, 0x80, 0x0, 0xe0, 0x10, 0x70, 0x0, 0xe0,  };
 static const uint8 kLoadLevel_DATA_05D758[8] = { 0x0, 0x0, 0x0, 0x0, 0x1, 0x1, 0x1, 0x1,  };
+#ifdef SMW_LM_NEWER  // a hack's own values of these tables (lm_newer_ow.c, chunk "GTAB")
+#include "lm_newer_ow.h"
+#define kLoadLevel_DATA_05D708 LmGameTable(0x05D708, kLoadLevel_DATA_05D708, 4)
+#define kLoadLevel_DATA_05D70C LmGameTable(0x05D70C, kLoadLevel_DATA_05D70C, 4)
+#define kLoadLevel_L2VertScrollSettings LmGameTable(0x05D710, kLoadLevel_L2VertScrollSettings, 16)
+#define kLoadLevel_L2HorzScrollSettings LmGameTable(0x05D720, kLoadLevel_L2HorzScrollSettings, 16)
+#define kLoadLevel_DATA_05D730 LmGameTable(0x05D730, kLoadLevel_DATA_05D730, 16)
+#define kLoadLevel_DATA_05D740 LmGameTable(0x05D740, kLoadLevel_DATA_05D740, 16)
+#define kLoadLevel_DATA_05D750 LmGameTable(0x05D750, kLoadLevel_DATA_05D750, 8)
+#define kLoadLevel_DATA_05D758 LmGameTable(0x05D758, kLoadLevel_DATA_05D758, 8)
+#endif
 static const uint8 kLoadLevel_LevelEntranceTileset[6] = { 0x5, 0x1, 0x2, 0x6, 0x8, 0x1,  };
 static const uint8 kLoadLevel_LevelEntranceLayer3[6] = { 0x3, 0x0, 0x0, 0x0, 0x0, 0x0,  };
 static const uint8 kLoadLevel_LevelEntranceYPos[6] = { 0x70, 0x70, 0x60, 0x70, 0x70, 0x70,  };
@@ -348,6 +373,10 @@ void LoadSublevel() {  // 05801e
     InitializeLevelData_Lo(k, 0x25);
   }
   blocks_screen_to_place_current_object = 0;
+#ifdef SMW_UBERASM
+  // A hack's UberASM level load code ($05808C), which calls $0583AC itself after it.
+  if (!Uber_Run(kUber_LevelLoad) || !Uber_Called(0x583AC))
+#endif
   BeginLoadingLevelData();
   if (sign8(misc_game_mode - 34))
     LoadSublevel_02A751();
@@ -357,14 +386,14 @@ void InitializeLevelLayer1And2Tilemaps() {  // 05809e
   blocks_screen_to_place_current_object = 0;
   camera_xy_layer1_vramupd_left_up = -1;
   camera_xy_layer1_vramupd_right_down = -1;
-  if (g_lunar_magic)
+  if (LM_TILEMAPS)
     LmHook_InitializeLevelLayer1And2Tilemaps();
   CalculateRowOrColumnOfTilemapToUpdate();
   camera_layer1_row_column_to_update_right_down = camera_layer1_row_column_to_update_left_up;
   camera_layer2_row_column_to_update_right_down = camera_layer2_row_column_to_update_left_up;
   *(uint16 *)&camera_layer1_scrolling_direction = 514;
   do {
-    if (g_lunar_magic) {
+    if (LM_TILEMAPS) {
       LmHook_BufferTilemap_L1();
       LmHook_BufferTilemap_L2();
       LmHook_UploadLevelLayer1And2Tilemaps();
@@ -553,6 +582,9 @@ void BeginLoadingLevelData() {  // 0583ac
       LmHook_BeginLoadingLevelDataB();
     if (misc_level_mode_setting == 9 || misc_level_mode_setting == 11 || misc_level_mode_setting == 16)
       break;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    Lm_LevelObjectsBegin();  // $05:83C7 JSL $0DE1F0 (Lunar Magic 3.00+, lm.c)
+#endif
     if (*ptr_layer1_data != 0xFF)
       LoadLevelDataObject();
     if (misc_level_mode_setting == 0 || misc_level_mode_setting == 10 || misc_level_mode_setting == 12 ||
@@ -579,6 +611,10 @@ void LoadLevelHeader() {  // 0584e3
   mirror_color_math_select_and_enable = kLoadLevelHeader_LevCGADSUBtable[misc_level_mode_setting];
   misc_nmito_use_flag = kLoadLevelHeader_SpecialLevTable[misc_level_mode_setting];
   misc_level_layout_flags = kLoadLevelHeader_VerticalTable[misc_level_mode_setting];
+#ifdef SMW_UBERASM  // a hack's code at LDA $058417,x (the Retry System: no layer 2 interaction yet)
+  if (Uber_Site(0x58520, misc_level_mode_setting) == 0x58524)
+    misc_level_layout_flags = (uint8)Uber_SiteA();
+#endif
   uint8 v1 = misc_screens_in_lvl;
   uint8 v2 = 1;
   if (misc_level_layout_flags & 1) {
@@ -631,6 +667,9 @@ void LoadLevelDataObject() {  // 0585ff
     hdr = ptr_layer1_data;
     uint8 b0 = hdr[0];
     uint8 b1 = hdr[1];
+#ifdef SMW_LM_OLD
+    LmOld_LevelObjectBytes(hdr, &b0, &b1);  // $05:8605: XOR'ed level data (lm_old.c)
+#endif
     blocks_size_or_type = hdr[2];
     ptr_layer1_data += 3;
 
@@ -654,15 +693,24 @@ void LoadLevelDataObject() {  // 0585ff
 
     blocks_screen_to_place_current_object += (b0 & 0x80) != 0;
     blocks_screen_to_place_next_object = blocks_screen_to_place_current_object;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    // Lunar Magic 3.00+: its screen tables in RAM, + $8A (lm.c); in 16 bits ($05:86A1-86C3)
+    ptr_lo_map16_data = g_ram + (uint16)(Lm_LevelObjectsMap16Addr(r0, v2, blocks_screen_to_place_current_object) +
+                                         ((b0 & 0x10) ? 256 : 0));
+#else
     ptr_lo_map16_data = g_ram + r0[blocks_screen_to_place_current_object];
     if ((b0 & 0x10) != 0) {
       ptr_lo_map16_data += 256;
     }
+#endif
     loadlvl_R10 = b0;
     loadlvl_R11 = b1;
-    if (blocks_object_number)
+    if (blocks_object_number) {
+#ifdef SMW_UBERASM
+      if (blocks_object_number != 0x2D || !Uber_LevelObject())  // a hack's custom object ($0D:A415)
+#endif
       ProcessStandardAndTilesetSpecificObjects();
-    else
+    } else
       ProcessExtendedObjects();
   } while (*ptr_layer1_data != 0xff);
 }
@@ -670,7 +718,7 @@ void LoadLevelDataObject() {  // 0585ff
 void CheckIfLevelTilemapsNeedScrollUpdate() {  // 0586f1
   uint16 v0, v1, v2, v3;
   CalculateRowOrColumnOfTilemapToUpdate();
-  if (g_lunar_magic) {
+  if (LM_TILEMAPS) {
     LmHook_CheckIfLevelTilemapsNeedScrollUpdate();
     return;
   }
@@ -719,7 +767,7 @@ void CalculateRowOrColumnOfTilemapToUpdate() {  // 05877e
     camera_layer1_row_column_to_update_left_up = (mirror_current_layer1_xpos >> 4) + WIDE_TILE_COL0();
     camera_layer1_row_column_to_update_right_down = (mirror_current_layer1_xpos >> 4) + WIDE_TILE_COL0() + 31;
 
-    if (!g_lunar_magic) {
+    if (!LM_TILEMAPS) {
       uint16 v0 = (*((uint8 *)&camera_layer1_row_column_to_update_left_up + camera_layer1_scrolling_direction) >> 3) & 6;
       uint16 v1 = 614;
       uint16 R0_W = 7;
@@ -887,7 +935,7 @@ void BufferScrollingTiles_Layer1() {  // 0589ce
   if ((*((uint8 *)&camera_layer1_row_column_to_update_left_up + v0) & 0x10) != 0)
     v1 = 36;
   LOBYTE(blocks_layer1_vramupload_address) = v1;
-  uint16 lm_mask = g_lunar_magic ? 0x3ff0 : 0x1f0;
+  uint16 lm_mask = LM_333 ? 0x3ff0 : 0x1f0;
   uint16 R0_W = (uint16)(*(uint16 *)((int8 *)&camera_layer1_row_column_to_update_left_up + v0) & lm_mask) >> 4;
   const uint8 *plo = g_ram + kLevelDataLayoutTables_Layer1LoPtrs[misc_level_mode_setting][R0_W];
   uint8 bank = sign8(misc_level_tileset_setting - 16) ? 13 : 5;
@@ -923,7 +971,7 @@ void BufferScrollingTiles_Layer1_VerticalLevel() {  // 058a9b
     v1 = 40;
   LOBYTE(blocks_layer1_vramupload_address) = v1 | (*((uint8 *)&camera_layer1_row_column_to_update_left_up + v0) >> 2) & 3;
   HIBYTE(blocks_layer1_vramupload_address) = (*((uint8 *)&camera_layer1_row_column_to_update_left_up + v0) & 3) << 6;
-  uint16 lm_mask = g_lunar_magic ? 0x3ff0 : 0x1f0;
+  uint16 lm_mask = LM_333 ? 0x3ff0 : 0x1f0;
   uint16 R0_W = (uint16)(*(uint16 *)((int8 *)&camera_layer1_row_column_to_update_left_up + v0) & lm_mask) >> 4;
   uint16 v2 = (R0_W < max_n) ? R0_W : 0;
   const uint8 *plo = g_ram + r10[v2];
@@ -963,7 +1011,7 @@ void BufferScrollingTiles_Layer2() {  // 058b8d
   if ((*((uint8 *)&camera_layer2_row_column_to_update_left_up + v0) & 0x10) != 0)
     v2 = 52;
   LOBYTE(blocks_layer2_vramupload_address) = v2;
-  uint16 lm_mask = g_lunar_magic ? 0x3ff0 : 0x1f0;
+  uint16 lm_mask = LM_333 ? 0x3ff0 : 0x1f0;
   uint16 R0_W = (uint16)(*(uint16 *)((int8 *)&camera_layer2_row_column_to_update_left_up + v0) & lm_mask) >> 4;
   const uint8 *plo = g_ram + r10[R0_W];
 
@@ -1005,7 +1053,7 @@ void BufferScrollingTiles_Layer2_VerticalLevel() {  // 058c71
     v3 = 56;
   LOBYTE(blocks_layer2_vramupload_address) = v3 | (*((uint8 *)&camera_layer2_row_column_to_update_left_up + v1) >> 2) & 3;
   HIBYTE(blocks_layer2_vramupload_address) = (*((uint8 *)&camera_layer2_row_column_to_update_left_up + v1) & 3) << 6;
-  uint16 lm_mask = g_lunar_magic ? 0x3ff0 : 0x1f0;
+  uint16 lm_mask = LM_333 ? 0x3ff0 : 0x1f0;
   uint16 R0_W = (uint16)(*(uint16 *)((int8 *)&camera_layer2_row_column_to_update_left_up + v1) & lm_mask) >> 4;
   uint16 v4 = (R0_W < max_n) ? R0_W : 0;
   const uint8 *plo = g_ram + r10[v4];
@@ -1040,8 +1088,14 @@ void BufferScrollingTiles_Layer2_Background() {  // 058d7a
 
   //;  // kMap16Data_Backgrounds
   const uint8 *r10 = (const uint8 *)kMap16Data + 0x1100;
-  if (g_lunar_magic)
+  if (LM_TILEMAPS)
     r10 = (uint8*)LmHook_CustomBgMap16();
+#ifdef SMW_LM_OLD
+  uint32 r10_size = 0;  // 1.6x: the hack's own background Map16 (bounded)
+  const uint8 *r10_old = LM_TILEMAPS ? NULL : LmOld_BgMap16(&r10_size);
+  if (r10_old)
+    r10 = r10_old;
+#endif
 
   if ((blocks_screen_to_place_current_object & 0xF0) != 0) {
     plo += 432;
@@ -1054,6 +1108,10 @@ void BufferScrollingTiles_Layer2_Background() {  // 058d7a
     uint16 v2 = r8;
     uint16 R0_W = plo[r8] | phi[v2] << 8;
     uint16 v3 = 8 * R0_W;
+#ifdef SMW_LM_OLD
+    if (r10_old && (uint32)v3 + 8 > r10_size)
+      v3 = 0;
+#endif
     int v4 = v1 >> 1;
     blocks_layer2_tiles_to_upload_buffer[v4] = *(uint16 *)(r10 + v3);
     v3 += 2;
@@ -1115,7 +1173,11 @@ void DisplayMessage() {  // 05b10c
         uint8 v0 = 22;
         do {
           int8 v1 = 1;
+#ifdef SMW_RANDOMIZER
+          int8 v2 = RANDO_ON ? g_rando_ow.msg_trans[v0] : kDisplayMessage_DATA_05A590[v0];  // fixMessageBoxes
+#else
           int8 v2 = kDisplayMessage_DATA_05A590[v0];
+#endif
           if (v2 < 0) {
             v1 = 2;
             v2 &= ~0x80;
@@ -1204,6 +1266,10 @@ void DisplayMessage_DrawSwitchBlocks(uint8 k) {  // 05b2eb
   for (int8 i = 28; i >= 0; i -= 4) {
     OamEnt *oam = get_OamEnt(oam_buf, (uint8)i);
     *(uint16 *)&oam->charnum = kDisplayMessage_SwitchBlockTileAndProperties[v1 >> 1];
+#ifdef SMW_RANDOMIZER
+    if (RANDO_ON)  // applyBasePatches 'switch1' ($05:B29B)
+      *(uint16 *)&oam->charnum = g_rando_ow.switch_tiles[(v1 >> 1) & 31];
+#endif
     *(uint16 *)&oam->xpos = *(uint16 *)&kDisplayMessage_SwitchBlockXAndYDisp[R0_W];
 #ifdef SMW_WIDESCREEN
     oam->xpos += WIDE_CX;  // in the message box, in the screen's middle
@@ -1271,7 +1337,7 @@ void HandleLevelTileAnimations() {  // 05bb39
         if (*(&timer_blue_pswitch + kLevelTileAnimations_DATA_05B97D[v0]))
           v3 = v0 + 38;
       } else {
-        v3 = kLevelTileAnimations_DATA_05B98B[misc_level_tileset_setting] + v0;
+        v3 = SMW_ROM_TABLE(kLevelTileAnimations_DATA_05B98B, 14, misc_level_tileset_setting, 0x05B98B) + v0;  // a hack's tileset 0x0E/0x0F: the next ROM bytes
       }
     }
     *(uint16 *)((int8 *)&graphics_tile_anim_source_address1 + v2) = kLevelTileAnimations_FrameData[(uint16)(R0_W | (8 * v3)) >> 1];
@@ -1322,6 +1388,10 @@ void ProcessScrollSprites_Layer1() {  // 05bc76
 }
 
 void ProcessScrollSprites_Layer2() {  // 05bca5
+#ifdef SMW_LM_NEWER
+  if (g_lunar_magic && LmHook_ProcessScrollSprites_Layer2())
+    return;
+#endif
   scroll_spr_layer_index = 4;
   if (l1_l2_scroll_spr_spriteid[1]) {
     if (!flag_sprites_locked)
@@ -1459,6 +1529,10 @@ void Spr0F1_UnusedSprite_05BE4D() {  // 05be4d
 }
 
 void GameMode12_PrepareLevel_InitializeLayer3RAM() {  // 05be8a
+#ifdef SMW_UBERASM
+  if (Uber_Routine(kUberR_Layer3Init))  // a hack's patched routine: mimdr's HUD graphics (smw_uberasm.c)
+    return;
+#endif
   *(uint16 *)&flag_layer3_vert_scroll_direction = kSpr0F1_UnusedSprite_DATA_05CA26[0];
   misc_layer3_xspeed = 0;
   misc_layer3_yspeed = 0;
@@ -1590,7 +1664,7 @@ void Spr0F2_Layer2OnOffControlled() {  // 05bff6
 void Spr0F3_RegularAutoScroll() {  // 05c005
   flag_layer1_horiz_scroll_level_setting = 0;
   *(uint16 *)l1_l2_scroll_spr_scroll_type_index =
-      kSpr0F3_RegularAutoScroll_DATA_05BFFD[(uint8)(2 * l1_l2_scroll_spr_scroll_type_index[0]) >> 1];
+      SMW_ROM_TABLE16(kSpr0F3_RegularAutoScroll_DATA_05BFFD, 2, (uint8)(2 * l1_l2_scroll_spr_scroll_type_index[0]) >> 1, 0x5BFFD);
   Spr0EC_UnusedSprite_05BFD2(0xC);
 }
 
@@ -1849,6 +1923,10 @@ void Layer1SpecialScrolling0A_Unused() {  // 05c32e
 }
 
 void ScrollLayer3() {  // 05c40c
+#ifdef SMW_LM_NEWER  // Lunar Magic's layer 3 settings (lm_newer_ow.c)
+  if (LmNewer_ScrollLayer3())
+    return;
+#endif
   if (flag_layer3_tide_level) {
     if (flag_layer3_tide_level == 1 && !flag_sprites_locked) {
       if ((counter_local_frames & 3) != 0) {
@@ -2086,7 +2164,7 @@ void Layer1SpecialScrolling0C_RegularAutoScroll() {  // 05c787
   uint8 v0 = scroll_spr_layer_index;
   PointU16 *pt = get_PointU16(l1_l2_scroll_spr_speed, scroll_spr_layer_index);
   uint16 x = pt->x;
-  if (pt->x != kSpr0F3_RegularAutoScroll_MaxXSpeed[l1_l2_scroll_spr_scroll_type_index[scroll_spr_layer_index >> 2] >> 1])
+  if (pt->x != SMW_ROM_TABLE16(kSpr0F3_RegularAutoScroll_MaxXSpeed, 2, l1_l2_scroll_spr_scroll_type_index[scroll_spr_layer_index >> 2] >> 1, 0x5C001))
     ++x;
   pt->x = x;
   if ((uint16)((camera_last_screen_horiz - 1) << 8) == get_PointU16(misc_layer1_pos, v0)->x)
@@ -2298,7 +2376,9 @@ void AdjustTimeBonusDisplay(uint8 k, uint8 j, uint16 R0_W_, uint16 R2_W) {  // 0
 }
 
 uint16 CalculateTimeBonusDigits() {  // 05ce4c
-  uint16 R0_W = kCalculateTimeBonusDigits_DATA_05CE3A[counter_timer_hundreds];
+  // A timer of 400+ at the goal (a hack's level time: Item Abuse 3) reads past the 4 entries,
+  // the SNES the next ROM bytes (the tens table's).
+  uint16 R0_W = SMW_ROM_TABLE16(kCalculateTimeBonusDigits_DATA_05CE3A, 4, counter_timer_hundreds, 0x5CE3A);
   R0_W += kCalculateTimeBonusDigits_DATA_05CE42[counter_timer_tens];
   R0_W += counter_timer_ones;
   uint16 mult = Mult8x8(R0_W, 0x32);
@@ -2379,8 +2459,42 @@ void GiveTimeBonusAndBonusStars_Return() {  // 05cfe9
 }
 
 const uint8 *GetSpriteListPtr() {
+#ifdef SMW_LM_HARDENING
+  // A pointer outside the hack's sprite data (e.g. the game's Chocolate Island 2 lists, $07:D7E5..,
+  // with the bank of a hack's own list: JUMP's sublevels before v1.0.52): an empty list.
+  static const uint8 kNoSprites[2] = { 0, 0xff };
+  const uint8 *p = kLvlSprBlob(Load24(ptr_sprite_list_data));
+  return p ? p : kNoSprites;
+#else
   return kLvlSprBlob(Load24(ptr_sprite_list_data));
+#endif
 }
+
+#ifdef SMW_FIX_UPSTREAM_BUGS
+// $05:D9EC: the entrance screen ($01): the X screen, or in a vertical level the Y screen of
+// Mario and both layers.
+static void LoadLevel_EntranceScreen(uint8 r1, uint8 *r2) {
+#ifdef SMW_UBERASM
+  Uber_LoadLevelEntrance(&r1, r2);  // a hack's code at $05:D9EC
+#endif
+  r1 &= 0x1F;
+  if ((misc_level_layout_flags & 1) != 0) {
+    HIBYTE(player_ypos) = r1;
+    HIBYTE(mirror_current_layer1_ypos) = r1;
+#ifdef SMW_UBERASM
+    r1 = Uber_LoadLevelScreenSet(true, r1);  // a hack's code at $05:DA03
+#endif
+    if (flag_layer2_vert_scroll_level_setting != 3)
+      HIBYTE(mirror_current_layer2_ypos) = r1;
+    flag_layer1_vert_scroll_level_setting = 1;
+  } else {
+    HIBYTE(player_xpos) = r1;
+#ifdef SMW_UBERASM
+    Uber_LoadLevelScreenSet(false, r1);  // a hack's code at $05:D9FC
+#endif
+  }
+}
+#endif
 
 bool LoadLevel() {  // 05d796
   uint16 v1;
@@ -2389,15 +2503,34 @@ bool LoadLevel() {  // 05d796
   uint16 r14w;
   uint8 r1 = 0;
   uint8 r2 = 0;  // todo: what is R2 here?
+#if defined(SMW_FIX_UPSTREAM_BUGS) && defined(SMW_LM_NEWER)
+  int midway_redirects = 0;
+#endif
 
   flag_override_no_yoshi_intro_for_midway_entrance = 0;
   if (in_yoshi_wings_bonus_area || flag_active_bonus_game)
     LoadLevel_05DBAC();
+#ifdef SMW_UBERASM
+  uint32 dc_back = Uber_Site(0x5D7AB, 0);  // a hack's code at $05:D7AB (dragon coins)
+  if (dc_back ? dc_back == 0x5D7B3 : counter_sublevels_entered != 0) {
+#else
   if (counter_sublevels_entered) {
+#endif
+#ifdef SMW_UBERASM
+uber_screen_exit:;  // (from the overworld, a hack's checkpoint through a screen exit)
+#endif
     uint8 v0 = ((misc_level_layout_flags & 1) != 0) ? HIBYTE(player_ypos) : HIBYTE(player_xpos);
+#ifdef SMW_UBERASM
+    v0 = Uber_LoadLevelScreen(v0);  // a hack's code at $05:D7BD/$05:D7D4 (the Retry System's restart)
+#endif
     r14w = (ow_players_map[(uint8)player_current_characterx4 >> 2] != 0) << 8 | misc_subscreen_exit_entrance_number_lo[v0];
    
     r14w = LmHook_LoadLevelInfo_A(r14w, v0);
+#ifdef SMW_RANDOMIZER
+    // $05:D7D4 JSR $8E67: the screen exit's own secondary-exit flag (WUSH format).
+    if (RANDO_ON && g_rando_level.wush)
+      flag_use_secondary_entrance = misc_subscreen_exit_properties[v0] & 2;
+#endif
 
     if (flag_use_secondary_entrance) {
       uint16 j = r14w;
@@ -2408,9 +2541,16 @@ bool LoadLevel() {  // 05d796
       LOBYTE(mirror_current_layer1_ypos) = kLoadLevel_DATA_05D708[(r0 & 0x30) >> 4];
       LOBYTE(mirror_current_layer2_ypos) = kLoadLevel_DATA_05D70C[r0 >> 6];
       r1 = kLevelInfo_05FC00[j];
-      LOBYTE(player_xpos) = kLoadLevel_DATA_05D750[r1 >> 5];
+      LOBYTE(player_xpos) = RANDO_BOSS(entrance_xlo[r1 >> 5], kLoadLevel_DATA_05D750[r1 >> 5]);
       HIBYTE(player_xpos) = kLoadLevel_DATA_05D758[r1 >> 5];
       if (HAS_LM_FEATURE(kLmFeature_LoadLevel)) {
+#ifdef SMW_FIX_UPSTREAM_BUGS
+        // Lunar Magic's $03:BCE0 puts bit 3 of $05FE00 into $0F, the destination level's
+        // high byte: a secondary exit can lead to a level in the other half (0x0xx <-> 0x1xx).
+        // Upstream kept the exit number's high byte (issue 20261204-220720).
+        if (j < kLm5FE00_SIZE)
+          r14w = (r14w & 0xff) | (kLm5FE00[j] & 8) << 5;
+#endif
         int tt = LmHook_LoadLevelInfo_E(j, r14w, r0, r1);
         if (tt < 0)
           return true;
@@ -2420,6 +2560,15 @@ bool LoadLevel() {  // 05d796
       }
     }
   } else {
+#ifdef SMW_UBERASM
+    int uber_level = Uber_LoadLevelFromOverworld();  // a hack's code at $05:D842 (the Retry System's checkpoint)
+    if (uber_level == -2)
+      goto uber_screen_exit;
+    if (uber_level >= 0) {
+      r14w = uber_level;
+      goto uber_level_known;
+    }
+#endif
     v1 = 0;
     uint8 v2 = misc_intro_level_flag;
     if (!misc_intro_level_flag) {
@@ -2442,6 +2591,21 @@ bool LoadLevel() {  // 05d796
     r14w = LmHook_LoadLevelInfo_C(r14w);
   }
   
+#if defined(SMW_FIX_UPSTREAM_BUGS) && defined(SMW_LM_NEWER)
+load_level:
+#endif
+#ifdef SMW_UBERASM
+uber_level_known:
+#endif
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON)
+    Rando_WaterLoadLevel(r14w);  // $05:D8BB STA $010B: the sublevel, for its flags table
+#endif
+#ifdef SMW_UBERASM
+  r14w = Uber_LevelNumber(r14w);  // UberASM's $05:D8B7 patch: the level number in $010B (a hack's redirect first)
+  Uber_LoadLevelNumber(r14w);  // a hack's code at $05:D8E6 (the Retry System's sublevel checkpoint)
+#endif
+  (void)AMK_TOOL_HOOK(0x5D8E6, r14w, 0);  // a music tool's JSL there: the level's sample bank
   ptr_layer1_data = kLevelData_Layer1(r14w).ptr;
   ptr_layer2_data = kLevelData_Layer2(r14w).ptr;
   ptr_layer2_is_bg = kLevelData_Layer2_IsBg[r14w];
@@ -2471,7 +2635,14 @@ bool LoadLevel() {  // 05d796
     player_ypos = PAIR16(kLoadLevel_DATA_05D740[v10], kLoadLevel_DATA_05D730[v10]);
     r2 = kLevelInfo_05F200[r14w];
     v10 = r2 & 7;
-    player_xpos = PAIR16(kLoadLevel_DATA_05D758[v10], kLoadLevel_DATA_05D750[v10]);
+    player_xpos = PAIR16(kLoadLevel_DATA_05D758[v10], RANDO_BOSS(entrance_xlo[v10], kLoadLevel_DATA_05D750[v10]));
+#ifdef SMW_UBERASM
+    HIBYTE(player_xpos) = Uber_LoadLevelXScreen(v10, HIBYTE(player_xpos));  // a hack's code at $05:D971
+#endif
+#ifdef SMW_LM_NEWER
+    if (LmNewer_MidwayFromExit(r14w, kLevelInfo_05F400[r14w], &r1, &r2))  // Lunar Magic's JSL at $05:D979
+      goto midway_from_exit;  // a screen exit to the level's midway entrance (src/lm_midway.c)
+#endif
     misc_level_header_entrance_settings = (uint8)(r2 & 0x38) >> 3;
     LmHook_ExpandLvlHdr(r14w);
     r2 = kLevelInfo_05F400[r14w];
@@ -2480,6 +2651,9 @@ bool LoadLevel() {  // 05d796
     LOBYTE(v10) = (uint8)(r2 & 0xC) >> 2;
     mirror_current_layer1_ypos = kLoadLevel_DATA_05D708[v10];
     r1 = kLevelInfo_05F600[r14w];
+#ifdef SMW_LM_NEWER
+midway_from_exit:;
+#endif
   }
   LmHook_LoadLevel(r14w);
   if ((misc_level_layout_flags & 1) != 0) {
@@ -2488,28 +2662,70 @@ bool LoadLevel() {  // 05d796
     flag_layer1_vert_scroll_level_setting = 1;
   }
   // disable the write to var13CD if LM
-  if (counter_sublevels_entered || ((g_lunar_magic || (lm_var13CD = r2 >> 4)), flag_got_midpoint = 0,
+  if (counter_sublevels_entered || ((LM_SKIPS_13CD_WRITE || (lm_var13CD = r2 >> 4)), flag_got_midpoint = 0,
                                     ow_current_event_number = kLoadLevel_DATA_05D608[ow_level_number_lo],
-                                    (ow_level_tile_settings[ow_level_number_lo] & 0x40) == 0)) {
+                                    !UBER_MIDWAY(ow_level_tile_settings[ow_level_number_lo] & 0x40))) {
+#ifdef SMW_UBERASM
+    Uber_LoadLevelEntrance(&r1, &r2);  // a hack's code at $05:D9EC (the Retry System's midway restart)
+#endif
     r1 &= 0x1F;
     if ((misc_level_layout_flags & 1) != 0) {
       HIBYTE(player_ypos) = r1;
       HIBYTE(mirror_current_layer1_ypos) = r1;
+#ifdef SMW_UBERASM
+      r1 = Uber_LoadLevelScreenSet(true, r1);  // a hack's code at $05:DA03
+#endif
       if (flag_layer2_vert_scroll_level_setting != 3)
         HIBYTE(mirror_current_layer2_ypos) = r1;
       flag_layer1_vert_scroll_level_setting = 1;
     } else {
       HIBYTE(player_xpos) = r1;
+#ifdef SMW_UBERASM
+      Uber_LoadLevelScreenSet(false, r1);  // a hack's code at $05:D9FC
+#endif
     }
   } else {
     flag_override_no_yoshi_intro_for_midway_entrance = ow_level_tile_settings[ow_level_number_lo] & 0x40;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    // $05:D9E1: the midway screen goes to $01 like the main entrance's screen, so in a
+    // vertical level it's the Y screen ($05:D9EC); upstream always set the X screen.
+    r1 = r2 >> 4;
+#ifdef SMW_LM_NEWER
+    // Lunar Magic's JSL at $05:D9E3: the level's own midway entrance settings (src/lm_midway.c).
+    int other_level = LmNewer_MidwayEntrance(r14w, &r1, &r2);
+    if (other_level >= 0 && ++midway_redirects < 8) {  // another level's midway entrance
+      r14w = other_level;
+      goto load_level;  // $05:D8B7 (the ROM would loop forever on a cycle)
+    }
+#endif
+    LoadLevel_EntranceScreen(r1, &r2);
+#else
+#ifdef SMW_LM_OLD
+    if (!(LmOld_LevelLoad() && LmOld_MidwayEntrance(r2 >> 4)))  // $05:D9E8: vertical levels
+#endif
     HIBYTE(player_xpos) = r2 >> 4;
+#endif
   }
   uint8 v11;
 
   LmHook_LoadLevelB(ptr_layer1_data, r2, r14w);
+#ifdef SMW_UBERASM
+  int uber_intro = Uber_LoadLevelIntroTest();  // a hack's code at $05:DA1C (the Retry System 2.x)
+#endif
 
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON) {  // $05:DA19: the randomizer's intro table, no forced intro from 0x52 on
+    int intro = Rando_NoYoshiIntro(ow_level_number_lo, ptr_layer1_data[4] & 0xF);
+    if (intro < 0)
+      goto LABEL_47;
+    v11 = intro;
+  } else
+#endif
+#ifdef SMW_UBERASM
+  if (uber_intro >= 0 ? uber_intro : ow_level_number_lo < 0x52) {
+#else
   if (ow_level_number_lo < 0x52) {
+#endif
     v11 = 4;
     uint8 v12 = ptr_layer1_data[4] & 0xF;
     while (v12 != kLoadLevel_LevelEntranceTileset[v11]) {
@@ -2540,6 +2756,9 @@ bool LoadLevel() {  // 05d796
       flag_layer2_vert_scroll_level_setting = 0;
       flag_layer1_horiz_scroll_level_setting = 0;
       misc_level_layout_flags = 0;
+#ifdef SMW_UBERASM
+      Uber_Site(0x5DAA3, v11);  // a hack's code at $05:DAA3 (the Retry System clears $1B93)
+#endif
       misc_level_layer3_settings = kLoadLevel_LevelEntranceLayer3[v11];
       ptr_layer1_data = kEntranceData_Layer1(v11).ptr;
       ptr_layer2_data = kEntranceData_Layer2(v11).ptr;
@@ -2548,7 +2767,11 @@ bool LoadLevel() {  // 05d796
     misc_level_tileset_setting = kLoadLevel_LevelEntranceTileset[v11];
   }
 LABEL_47:
-  if (counter_sublevels_entered && !flag_active_bonus_game && ow_level_number_lo == 36)
+  if (counter_sublevels_entered && !flag_active_bonus_game && ow_level_number_lo == RANDO_BOSS(ci2_translevel, 36)
+#ifdef SMW_LM_NEWER  // a hack's BRA over the JSR at $05:DAE1/$05:DAE6 (chunk "GPAT", lm_newer_ow.c)
+      && !(LmGamePatch(NULL) & kLmGamePatch_NoChocolateIsland2Gimmick)
+#endif
+      )
     LoadLevel_HandleChocolateIsland2Gimmick();
 
   return false;
@@ -2567,8 +2790,14 @@ void LoadLevel_HandleChocolateIsland2Gimmick() {  // 05daef
       }
     } else {
       if (v1 != 2) {
+#ifdef SMW_LM_HARDENING
+        // a hack's room with item memory setting 3 (the ROM jumps through the word after the
+        // 3-entry table at $05:DAFF, into code): the room stays as loaded
+        return;
+#else
         Unreachable();
         return;
+#endif
       }
       v2 = 12;
       if (!sign8(counter_timer_hundreds - 2) && (int8)(counter_timer_tens - 3) >= 0 &&
@@ -2584,7 +2813,7 @@ void LoadLevel_HandleChocolateIsland2Gimmick() {  // 05daef
 
   int v3 = v2 >> 1;
   ptr_layer1_data = kChoclateIsland2_Layer1(v3).ptr;
-  ptr_sprite_list_data.addr = kChoclateIsland2_SpritePtrs[v3];
+  ptr_sprite_list_data.addr = RANDO_BOSS(ci2_sprites[v3], kChoclateIsland2_SpritePtrs[v3]);
   ptr_layer2_data = kChoclateIsland2_Layer2(v3).ptr;
   ptr_layer2_is_bg = kChoclateIsland2_Layer2_IsBg[v3];
   LmHook_LoadLevelInfo();
@@ -2602,8 +2831,19 @@ void LoadLevel_05DBAC() {  // 05dbac
 }
 
 void LoadOverworldLifeCounter() {  // 05dbf2
+#ifdef SMW_UBERASM
+  if (Uber_Routine(kUberR_LifeCounter))  // a hack's patched routine: death counters (smw_uberasm.c)
+    return;
+#endif
+#ifdef SMW_LM_NEWER  // a hack's own stripe header (lm_newer_ow.c, chunk "GTAB")
+  const uint8 *life_counter = LmGameTable(0x05DBC9, kLoadOverworldLifeCounter_DATA_05DBC9, 9);
+#define kLoadOverworldLifeCounter_DATA_05DBC9 life_counter
+#endif
   for (uint8 i = 8; (i & 0x80) == 0; --i)
     stripe_image_upload_data[i] = kLoadOverworldLifeCounter_DATA_05DBC9[i];
+#ifdef SMW_LM_NEWER
+#undef kLoadOverworldLifeCounter_DATA_05DBC9
+#endif
   PairU16 pair = HexToDec(players_lives[player_current_character != 0] + 1);
   int8 v2 = pair.first;
   uint8 v3 = pair.second;

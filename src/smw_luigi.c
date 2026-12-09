@@ -25,6 +25,7 @@
 #include "types.h"
 #include "smw_rtl.h"
 #include "variables.h"
+#include "smw_uberasm.h"
 
 #ifdef SMW_LUIGI
 
@@ -138,6 +139,13 @@ void SmwLuigi_ShowPlayerSelect(void) {
   misc_blinking_cursor_pos = FileIsLuigi(misc_current_save_file);  // the file's last choice
 }
 
+// A hack whose game starts without the player select (Uber_SkipsPlayerSelect): a 1-player
+// game as Mario, as the hack has it; the bottom-screen menu doesn't offer Luigi either
+// (SmwLuigi_MenuCharacter). The file's remembered choice is left as it is.
+void SmwLuigi_MarioOnly(void) {
+  g_ram[kSmwRam_luigi] &= ~1;
+}
+
 // The chosen row; returns flag_two_player_game.
 uint8 SmwLuigi_PlayerSelected(uint8 row) {
   if (row == 2) {
@@ -153,6 +161,10 @@ uint8 SmwLuigi_PlayerSelected(uint8 row) {
 // Bottom-screen menu
 
 int SmwLuigi_MenuCharacter(void) {
+#ifdef SMW_UBERASM
+  if (Uber_SkipsPlayerSelect())
+    return -3;  // a hack built for one player as Mario (no player select): no choice
+#endif
   if (misc_game_mode < 0x0B)
     return -1;  // no game running (title, file or player select)
   if (flag_two_player_game)

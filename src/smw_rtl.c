@@ -4,6 +4,8 @@
 #include "common_cpu_infra.h"
 #include "snes/snes.h"
 #include "src/funcs.h"
+#include "lm_old.h"  // LM_TILEMAPS (SMW_LM_OLD)
+#include "smw_uberasm.h"
 
 const uint8 *ptr_layer1_data;
 const uint8 *ptr_layer2_data;
@@ -68,15 +70,27 @@ void UploadOAMBuffer() {  // 008449
 
 
 void SmwDrawPpuFrame(void) {
+#ifdef SMW_UBERASM
+  // A hack's UberASM may use HDMA on any channel (the game uses 5-7), in channel order; also
+  // the hack's own code on the PC runner's SNES (--rom).
+  SimpleHdma hdma_chans[8];
+  int first_hdma = g_uber_active || g_snes->cart->rom ? 0 : 5;
+#else
   SimpleHdma hdma_chans[3];
+#endif
 
   Dma *dma = g_dma;
 
   dma_startDma(dma, mirror_hdmaenable, true);
 
+#ifdef SMW_UBERASM
+  for (int c = first_hdma; c < 8; c++)
+    SimpleHdma_Init(&hdma_chans[c], &dma->channel[c]);
+#else
   SimpleHdma_Init(&hdma_chans[0], &dma->channel[5]);
   SimpleHdma_Init(&hdma_chans[1], &dma->channel[6]);
   SimpleHdma_Init(&hdma_chans[2], &dma->channel[7]);
+#endif
 
   int trigger = g_snes->vIrqEnabled ? g_snes->vTimer + 1 : -1;
 #ifdef SMW_WIDESCREEN
@@ -86,9 +100,14 @@ void SmwDrawPpuFrame(void) {
 
   for (int i = 0; i <= 224; i++) {
     ppu_runLine(g_ppu, i);
+#ifdef SMW_UBERASM
+    for (int c = first_hdma; c < 8; c++)
+      SimpleHdma_DoLine(&hdma_chans[c]);
+#else
     SimpleHdma_DoLine(&hdma_chans[0]);
     SimpleHdma_DoLine(&hdma_chans[1]);
     SimpleHdma_DoLine(&hdma_chans[2]);
+#endif
     //    dma_doHdma(snes->dma);
     if (i == trigger) {
       SmwVectorIRQ();
@@ -98,8 +117,18 @@ void SmwDrawPpuFrame(void) {
 }
 
 void SmwRunOneFrameOfGame(void) {
+#ifdef SMW_UBERASM
+  // A hack's power-on code with frames of its own (its warning screen, the NMI off) holds
+  // them: the reset goes on in it (Uber_PowerOn) until it is back; no game frame, no NMI.
+  if (*(uint16 *)reset_sprites_y_function_in_ram == 0 || Uber_PowerOnHeld()) {
+    SmwVectorReset();
+    if (Uber_PowerOnHeld())
+      return;
+  }
+#else
   if (*(uint16 *)reset_sprites_y_function_in_ram == 0)
     SmwVectorReset();
+#endif
   SmwRunOneFrameOfGame_Internal();
   SmwVectorNMI();
 }
@@ -110,7 +139,7 @@ void LoadStripeImage_UploadToVRAM(const uint8 *pp) {  // 00871e
     if ((*pp & 0x80) != 0)
       break;
     uint16 vram_addr = pp[0] << 8 | pp[1];
-    if (g_lunar_magic)
+    if (LM_TILEMAPS)  // 1.6x: the game's tilemap layout, no remapping
       vram_addr = LmHook_LoadStripeImage(vram_addr);
 
     uint8 vmain = __CFSHL__(pp[2], 1);

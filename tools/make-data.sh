@@ -5,7 +5,7 @@
 #   dist/romfs/luigi_assets.dat  optional: Luigi's All-Stars look, only if the All-Stars ROM
 #                                is in roms/ or ALLSTARS_ROM=... (ALLSTARS_ROM=none: leave it out)
 #
-# tools/stage-sd.sh, send-3ds.sh and ftp-push.sh build this folder into the .3dsx and the
+# tools/stage-sd.sh, send-3ds.sh and ftp-push.sh with --with-rom build this folder into the .3dsx and the
 # .cia (RomFS, romfs:/ in the game), so nothing else has to go on the SD card. The PC
 # tools (ppu-check, wide-pc, banner, emu-test) read smw_assets.dat from here too.
 #
@@ -69,6 +69,7 @@ mkdir -p "$OUT"
 if [ "$IF_MISSING" = 0 ] || [ ! -f "$OUT/smw_assets.dat" ]; then
   (cd "$OUT" && python3 "$ROOT/assets/restool.py" --rom "$ROM" > /dev/null)
 fi
+rm -f "$OUT/smw_assets.bps"  # (builds before 1.1.0 carried a patch; the game converts ROMs itself)
 # Without Luigi's All-Stars graphics he keeps his original look (docs/SETUP.md).
 [ "$IF_MISSING" = 0 ] && rm -f "$OUT/luigi_assets.dat"
 if [ ! -f "$OUT/luigi_assets.dat" ] && [ -f "$ALLSTARS_ROM" ]; then

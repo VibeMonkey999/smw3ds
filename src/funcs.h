@@ -372,6 +372,10 @@ typedef struct GetDrawInfoRes {
 GetDrawInfoRes GetDrawInfo_Bank01_ReturnsTwice(uint8 k);
 uint8 GetRand(void);
 uint8 GetRand_01AD07(uint8 j);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+extern uint8 g_rand_carry;  // GetRand's exit carry (smw_01.c)
+extern uint8 g_turn_smoke_carry;  // the carry at $00:FE4A's JSR (smw_00.c)
+#endif
 uint8 HandleNormalSpriteLevelColl_019441(uint8 k, uint8 j, PointU16 *pt_out);
 uint8 HandleNormalSpriteLevelColl_01944D(uint8 k, uint8 j, PointU16 *pt_out);
 uint8 HandleNormalSpriteLevelColl_019523(uint16 r5);
@@ -483,6 +487,9 @@ void SpawnContactEffectFromSide(uint8 k);
 void SpawnContactEffectFromSide_NoKickSound(uint8 k);
 void SpawnNormalSpriteTurnAroundSmoke_Entry2(uint8 k, uint8 r0, uint8 r1);
 void SpawnNormalSpriteTurnAroundSmoke(uint8 k);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+void SpawnNormalSpriteTurnAroundSmoke_Carry(uint8 k, uint8 c);
+#endif
 void SpawnSparkles_GoalSphereEntry(uint8 k, uint8 a);
 void SpawnSparklesSpriteEntry(uint8 k);
 void Spr00E_Keyhole_Init(uint8 k);
@@ -1975,6 +1982,13 @@ void LmStdObj29(uint8 k);
 void LmHook_InitExanimForLevel(void);
 void LmHook_UploadLevelAnimations(void);
 void LmHook_BeginLoadingLevelDataB(void);
+#if defined(SMW_LM_OLD) || defined(SMW_FIX_UPSTREAM_BUGS)
+bool Lm_ExtendedObject(uint8 k);
+#endif
+#ifdef SMW_FIX_UPSTREAM_BUGS
+void Lm_LevelObjectsBegin(void);
+uint16 Lm_LevelObjectsMap16Addr(const uint16 *layout, int layer, uint8 screen);
+#endif
 void LmHook_PrepareLevel(void);
 void LmFunc1_CustomPalettes(int a);
 void LmHook_UploadGraphicsFiles(void);
@@ -2056,6 +2070,10 @@ void LmFunc_10C713(LongPtr p, uint16 r8, uint8 r10, uint16 k);
 
 void LmHook_SetStandardPPUSettings(void);
 void LmHook_HandleStandardLevelCameraScrollB(void);
+#ifdef SMW_LM_NEWER
+bool LmHook_ProcessScrollSprites_Layer2(void);
+void LmHook_PlayerLayer2Collision(void);
+#endif
 void LmHook_HandleStandardLevelCameraScrollC(void);
 uint16 LmHook_HandleStandardLevelCameraScrollD(void);
 uint16 LmHook_HandleStandardLevelCameraScrollG(uint16 r2, uint16 r4);
@@ -2074,6 +2092,9 @@ void LmHook_ExpandLvlHdr(uint16 lvl);
 
 bool LmHook_CustomTitleScreenDemo(void);
 void LmHook_InitializeSaveData(void);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+bool LmHook_IntroMessageEnded(void);
+#endif
 void LmHook_DisplayMessage(void);
 void LmHook_OverworldPalette(void);
 void LmHook_LevelNamesPatch(uint16 a);
@@ -2084,6 +2105,16 @@ const uint8* LmHook_DestroyTileAnimation3(uint16 k);
 uint16 LmHook_RemapDestroyTile(uint16 a);
 
 void LmHook_EventStuff(uint8 a, bool from_where);
+#if defined(SMW_LM_OLD) || defined(SMW_FIX_UPSTREAM_BUGS)
+// Lunar Magic 2.30+ and 3.x's event hook (3.33's code): the caller check and the $04:DCA5 hook.
+bool LmHook_EventCallerCheck(void);
+#endif
+#ifdef SMW_FIX_UPSTREAM_BUGS
+// Lunar Magic 3.x's $05:DD00 (JSL at $00:A6CC) sets $13F1 when layer 1's start Y isn't $06,
+// the level's lowest camera Y that its $05:DA17 hook (LmHook_LoadLevelB) left there, instead
+// of the game's `CMP #$C0`. True and *y when that hook ran for the level being loaded (once).
+bool LmHook_LevelBottomY(uint16 *y);
+#endif
 
 void LmFunc_UploadGraphics_StepA(void);
 void LmFunc_UpdateBG12NBA(void);

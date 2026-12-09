@@ -13,6 +13,7 @@
 #include "types.h"
 #include "funcs.h"
 #include "assets/smw_assets.h"
+#include "assets_rom.h"
 #include "bottom_3ds.h"
 #include "ui_3ds.h"
 
@@ -86,15 +87,60 @@ static const struct { char ch; const char *rows[8]; } kExtraGlyphs[] = {
   { '\x04', { "        ", "    #   ", "    ##  ", " ###### ", " ###### ", "    ##  ", "    #   ", "        " } },  // right
 };
 
+// The fallback font (Ui_InitFallbackFont): 1 bpp rows, bit 7 = leftmost pixel. Its
+// glyphs use the whole 8x8 cell, so the outline is drawn around the fill at draw time
+// (all outlines first, then the fills), and may reach 1 pixel outside the cell.
+static uint8 g_fallback[256][8];
+static bool g_use_fallback;
+
+void Ui_InitFallbackFont(void) {
+  const ConsoleFont *f = &consoleGetDefault()->font;
+  memset(g_fallback, 0, sizeof(g_fallback));
+  for (int c = 0; c < 256; c++)
+    if (c >= f->asciiOffset && c - f->asciiOffset < f->numChars)
+      memcpy(g_fallback[c], f->gfx + (c - f->asciiOffset) * 8, 8);
+  // Our special characters (UI_UP ...) are CP437's arrows and a small x.
+  memcpy(g_fallback[1], g_fallback[0x18], 8);
+  memcpy(g_fallback[2], g_fallback[0x19], 8);
+  memcpy(g_fallback[3], g_fallback[0x1B], 8);
+  memcpy(g_fallback[4], g_fallback[0x1A], 8);
+  memcpy(g_fallback[5], g_fallback['x'], 8);
+  for (int c = 0x80; c < 256; c++)  // (file names are UTF-8: not CP437)
+    memcpy(g_fallback[c], g_fallback['?'], 8);
+  g_use_fallback = true;
+}
+
+bool Ui_UsingFallbackFont(void) {
+  return g_use_fallback;
+}
+
+// CRC-32 (bitwise: a few hundred bytes once), `crc` from the last call (start 0xFFFFFFFF;
+// the result inverted).
+static uint32_t FontCrc(uint32_t crc, const uint8 *p, size_t n) {
+  while (n--) {
+    crc ^= *p++;
+    for (int k = 0; k < 8; k++)
+      crc = (crc >> 1) ^ (0xEDB88320u & -(crc & 1));
+  }
+  return crc;
+}
+
 void Ui_Init(void) {
+  g_use_fallback = false;
   memset(g_font, 0, sizeof(g_font));
   static uint8 gfx28[0x800], gfx2a[0x800];
   // Layer 3 files decompress to 0x800 bytes (128 2bpp tiles); the buffers are larger
   // than any GFX file needs, as DecompressTo doesn't bound its output.
   static uint8 buf[0x2000];
-  DecompressTo(kGraphicsPtrs(0x28).ptr, buf);
+  // Checked (a ROM hack's graphics may be bad data or another format: then zeros).
+  MemBlk g28 = kGraphicsPtrs(0x28), g2a = kGraphicsPtrs(0x2A);
+  memset(buf, 0, sizeof(buf));
+  if (!g28.ptr || !Lz2Decompress(g28.ptr, g28.ptr + g28.size, buf, sizeof(buf)))
+    memset(buf, 0, sizeof(buf));
   memcpy(gfx28, buf, sizeof(gfx28));
-  DecompressTo(kGraphicsPtrs(0x2A).ptr, buf);
+  memset(buf, 0, sizeof(buf));
+  if (!g2a.ptr || !Lz2Decompress(g2a.ptr, g2a.ptr + g2a.size, buf, sizeof(buf)))
+    memset(buf, 0, sizeof(buf));
   memcpy(gfx2a, buf, sizeof(gfx2a));
 
   for (int i = 0; i < 10; i++)
@@ -118,6 +164,17 @@ void Ui_Init(void) {
         g_font[ch][y][x] = kExtraGlyphs[i].rows[y][x] == '#';
     AddOutline(ch);
   }
+  // A hack that redrew these letters (a translation: Cyrillic in place of A-Z) or whose
+  // graphics didn't decompress: the fallback font, so the menu stays readable. The
+  // letters' tiles against the unmodified game's (CRC-32 of GFX28's tiles 0x00-0x28 and
+  // GFX2A's 0x1E and 0x5A-0x5D).
+  uint32_t crc = FontCrc(0xFFFFFFFFu, gfx28, 0x29 * 16);
+  crc = FontCrc(crc, gfx2a + 0x1E * 16, 16);
+  crc = ~FontCrc(crc, gfx2a + 0x5A * 16, 4 * 16);
+  if (crc != 0x1da0620du) {
+    printf("Menu font: the game's letters are changed (CRC %08x), the fallback font\n", (unsigned)crc);
+    Ui_InitFallbackFont();
+  }
   // The title screen's wooden plank, from the same file.
   for (int t = 0; t < 12; t++) {
     int tile = (t < 6 ? 0x55 : 0x65) + t % 6;
@@ -131,7 +188,10 @@ uint8_t g_ui_plank[kUiPlankH][kUiPlankW];
 
 // stdout to the debug log (svcOutputDebugString; the emulator's log) instead of the
 // bottom-screen console, so nothing the game prints draws over the menu.
+static const devoptab_t *g_console_stdout;  // the console's, back in Ui_ReleaseScreen
 void Ui_TakeScreen(void) {
+  if (!g_console_stdout)
+    g_console_stdout = devoptab_list[STD_OUT];
   consoleDebugInit(debugDevice_SVC);
   devoptab_list[STD_OUT] = devoptab_list[STD_ERR];
   Bottom_Take();
@@ -144,7 +204,14 @@ void Ui_ReleaseScreen(void) {
     g_target = NULL;
   g_fb = NULL;
   Bottom_Release();
-  consoleInit(GFX_BOTTOM, NULL);
+  // (Not while closing: consoleInit waits for a vblank, and the screens are the HOME
+  // Menu's then; Video_Closing.)
+  if (!aptShouldClose())
+    consoleInit(GFX_BOTTOM, NULL);
+  // (consoleInit sets stdout only the first time: without this an error screen during the
+  // game, Die(), stayed black, its text in the debug log.)
+  if (g_console_stdout)
+    devoptab_list[STD_OUT] = g_console_stdout;
 }
 
 // The rectangle [x0, x1] x [y0, y1] of the screen changed.
@@ -239,8 +306,56 @@ int Ui_TextWidth(const char *s, int scale) {
   return (int)strlen(s) * kUiCharW * scale;
 }
 
+// One pixel block (scale x scale) of a glyph, clipped to the screen.
+static inline void PutBlock(int px, int py, int scale, uint16 c) {
+  for (int sx = 0; sx < scale; sx++) {
+    int xx = px + sx;
+    if (xx < 0 || xx >= kUiW)
+      continue;
+    uint16 *col = Column(xx);
+    for (int sy = 0; sy < scale; sy++) {
+      int yy = py + sy;
+      if (yy >= 0 && yy < kUiH)
+        col[kUiH - 1 - yy] = c;
+    }
+  }
+}
+
+static int FallbackText(int x, int y, const char *s, uint16_t color, int scale) {
+  static const uint16 kOutline = UI_RGB(0, 0, 0);
+  int x_start = x, n = (int)strlen(s);
+  for (int pass = g_outline ? 0 : 1; pass < 2; pass++)
+    for (int i = 0; i < n; i++) {
+      const uint8 *g = g_fallback[(unsigned char)s[i]];
+      int cx = x_start + i * kUiCharW * scale;
+      for (int gy = 0; gy < 8; gy++)
+        for (int gx = 0; gx < 8; gx++) {
+          if (!(g[gy] & 0x80 >> gx))
+            continue;
+          if (pass == 1) {
+            PutBlock(cx + gx * scale, y + gy * scale, scale, color);
+            continue;
+          }
+          for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+              PutBlock(cx + (gx + dx) * scale, y + (gy + dy) * scale, scale, kOutline);
+        }
+    }
+  x = x_start + n * kUiCharW * scale;
+  if (n) {
+    int x0 = x_start - scale, x1 = x + scale - 1, y0 = y - scale, y1 = y + 9 * scale - 1;
+    x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0;
+    x1 = x1 >= kUiW ? kUiW - 1 : x1, y1 = y1 >= kUiH ? kUiH - 1 : y1;
+    if (x0 <= x1 && y0 <= y1)
+      MarkDirty(x0, x1, y0, y1);
+  }
+  return x;
+}
+
 int Ui_Text(int x, int y, const char *s, uint16_t color, int scale) {
   if (!g_target) return x;
+  if (g_use_fallback)
+    return FallbackText(x, y, s, color, scale);
   static const uint16 kOutline = UI_RGB(0, 0, 0);
   int x_start = x;
   for (; *s; s++, x += kUiCharW * scale) {

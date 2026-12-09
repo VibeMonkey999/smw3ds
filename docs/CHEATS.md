@@ -292,11 +292,19 @@ changes, invalid values wouldn't look like they do on the SNES and some would cr
 | `kPlayerGFXRt_PowerupTilesetIndex`, `kSetPlayerPose_WalkingPoseCount` | — | 4 | power-up |
 | `kSpr035_Yoshi_YoshiAbilityIndex` | — | 6 | Yoshi palette |
 | `kSprStatus08SpriteNormalPtrs`, `kUnk_1817d` (function pointers) | — | 201 | sprite number |
+| `kSpr035_Yoshi_DATA_01F61A` / `…01F60A` | `$01:F61A` / `$01:F60A` | 8 / 16 | Yoshi's image `$1602` (tongue; past 7 without cheats in TAS 6494M) |
+| `kSprStatus09_Stunned_SpriteKoopasSpawn` | `$01:961C` | 8 | a stunned sprite's number (a P-switch, `$3E`, in TAS 6494M) |
+| `kHandlePlayerPhysics_JumpHeightTable` | `$00:D2BD` | 16 | \|X speed\| / 4 (even) + spin jump: a jump at X speed `$40`+ (TAS 4144M, no cheats) |
+| `kSpr029_KoopaKid_MortonRoyLudwig_DATA_01D0DE` | `$01:D0DE` (read as `$D0D6,y`) | 56 | the platform's tilt / 2 - 8: **before** the table for a tilt below 16 (Morton/Ludwig's floor and stomp push; TAS 2307M, no cheats) |
+| `kOwDestruction_TriggerEvent_04E5D6`, `kCheckIfDestroyTileEventIsActive_DATA_04E5B6`, `…_DATA_04E587` | `$04:E5D6`, `$04:E5B6`, `$04:E587` | 16 | the destroy-tile event search, `LDX #$17`: 24 entries (upstream's C searched 16; `$13D1` in TASes 2307M/4144M, no cheats) |
+| `kHandlePlayerPhysics_DATA_00D7D9` | `$00:D7D9` | 11 | Y speed / 8 in cape flight (`$58`+; found reading the code, no known run reaches it) |
+| `kCalculateTimeBonusDigits_DATA_05CE3A` | `$05:CE3A` | 4 | the timer's hundreds digit at the goal: a level time of 400+ (a hack's: Item Abuse 3's TASes, no cheats) reads the tens table's bytes |
+| `kLevelDataLayoutTables_EightBitLo/Hi_Horizontal` (`GetLevelLayoutPtr_Horizontal`) | `$00:BA60` / `$00:BA9C` | 32 | an X screen of 32+: a line-guided sprite at the level's left edge probes screen `$FF` (`$01:D97B`; Item Abuse 3's TAS, no cheats). Unmodified game and Lunar Magic before 3.00; 3.x reads RAM `$0CB6`/`$0CD6` there |
 
 **How it works** (`SMW_GLITCH_FIDELITY`, 3DS only, off on PC):
 - **The ROM bytes come from the ROM itself:** `restool.py` puts a copy of your ROM into
   `smw_assets.dat` (`kRom`) unless it's run with `--no-include-rom`, and the 3DS data
-  built by `tools/make-data.sh` / `tools/stage-sd.sh` includes it. The game still runs
+  built by `tools/make-data.sh` / `tools/stage-sd.sh --with-rom` includes it. The game still runs
   only the C code (`RM_MINE`); an out-of-range index reads the byte the SNES would read
   (`SmwRomByte` / `SmwRomWord`: LoROM address of the table + index, 16-bit reads carry
   into the next bank; addresses outside ROM read 0, as do all reads without `kRom`).
@@ -346,18 +354,22 @@ eight combinations index past it and jump to whatever the bytes say:
 | Chargin', small (**cloud**) | 0x14 | 169 → `$01:4A13` (open bus) | gives the cloud, then **crashes** (snes9x, 16 setups: 6 timings, 10 sprite slots) | cloud, no crash |
 | Chargin', big | 0xA9 | 2 (star, in the table) | runs | same, 0 mismatching frames |
 | Chargin', cape | 0x0D | 133 → `$01:8A03` (ROM, mid-routine) | key, then **crashes** | key, no crash |
-| Chargin', fire | 0x8D | 25 → `$01:8D0D` (ROM sprite code) | runs | one frame differs (below) |
+| Chargin', fire | 0x8D | 25 → `$01:8D0D` (ROM sprite code) | runs | same, 0 mismatching frames (since 2026-12-08) |
 | Clappin', small | 0xC5 | 174 → `$01:0A85` (RAM) | Eerie, then **crashes** | Eerie, no crash |
 | Clappin', big | 0x01 | 197 → `$01:15E9` (sprite tables in RAM) | mushroom, then **crashes** | mushroom, no crash |
 | Clappin', cape | 0x80 | 1 (in the table) | runs | same, 0 mismatching frames |
-| Clappin', fire (**orb**) | 0xD7 | 230 → `$01:95C6` (ROM sprite code) | runs | one frame differs (below) |
+| Clappin', fire (**orb**) | 0xD7 | 230 → `$01:95C6` (ROM sprite code) | runs | same, 0 mismatching frames (since 2026-12-08; TASes 1944M, 4144M) |
 
-- **The two that run** (Chargin' fire, the orb): compare mode matches the SNES except in
-  the swallow frame, where the SNES's stray code draws the swallowed sprite's tile (0x4E)
-  once more (one 16×16 tile for 1/60 s) and writes speed/timer bytes of the now-empty
-  slot (cleared when the slot is reused). The ROM alone and the C code alone, run to the
-  end of the case (item dropped and played on), leave the same RAM except a stale hidden
-  OAM entry (Chargin' fire only). The C port doesn't reproduce that frame.
+- **The two that run** (Chargin' fire, the orb): the SNES's stray code returns, so the port
+  runs it too (since 2026-12-08, `SprXXX_PowerUps_StrayHandler`, `SMW_GLITCH_FIDELITY`): the rest
+  of the stunned sprite's ceiling hit from `$01:95C6` (orb; A = `$C6`: layer 2, the block at the
+  leftover `$98-$9B`) or of the para-Koopa speed step from `$01:8D0D` (A = `$0D`), with
+  X = the swallowed slot and `$15E9` = Yoshi's: `$01:A40D`'s sprite contact check switches to
+  Yoshi's slot once a sprite is in reach and ends with `LDX $15E9`, so on every other frame the
+  player check and the draw work on Yoshi (the swallowed sprite's tile `$4E` at its OAM slot, or
+  Yoshi's tile `$02` at Yoshi's). Compare mode: 0 mismatching frames (glitch-check eat91p3/
+  eat95p3; the orb in TASes 1944M and 4144M). Before, the C skipped it: one tile for one frame
+  and the speed/timer bytes it writes.
 - **The four that crash on the SNES** (as speedrunners report: cape + Chargin' gives
   "a key with a crash", the orb attempt crashes if Mario was hit and is small): the C
   port gives the same item and plays on. It can't run the SNES's stray code, and a crash

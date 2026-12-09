@@ -50,14 +50,83 @@ extern Snes *g_snes; // for debugging
 
 // addressing modes and opcode functions not declared, only used after defintions
 
+#if (defined(SMW_UBERASM) || defined(SMW_AMK)) && !defined(CPU_FAST_MEM_OFF)
+// A ROM hack's own 65816 code (UberASM, its patches: smw_uberasm.c; AddmusicK's upload
+// code: smw_amk.c) runs here. Its reads and writes of WRAM ($7E/$7F, the low-RAM mirror
+// $0000-$1FFF in banks $00-$3F/$80-$BF) and a LoROM cart's SRAM ($70-$7D:$0000-$7FFF), and
+// its reads of the cart's ROM ($8000-$FFFF in any other bank), opcode fetches included, go
+// straight to the arrays: the same bytes snes_cpuRead/snes_cpuWrite reach through
+// snes_read/snes_write's bank decode (nothing else is mapped there), the same counters.
+// Everything else (I/O, ROM $0000-$7FFF of banks $40-$6F, the SRAM mirror in $F0-$FF)
+// takes that path. CPU_FAST_MEM_OFF: always that path (A/B checks).
+#define CPU_FAST_MEM
+#endif
+
+#ifdef CPU_DC_CHECK  // the decode cache's check mode (cpu_decode.h): every access logged
+#include "cpu_decode_check.h"
+#else
+#define DCC_FAST_READ(adr, v)
+#define DCC_STORE(lvalue, adr, val) (lvalue) = (val)
+#define DCC_SLOW_READ(snes, adr) snes_cpuRead(snes, adr)
+#define DCC_SLOW_WRITE(snes, adr, val) snes_cpuWrite(snes, adr, val)
+#endif
+
 static uint8_t cpu_read(Cpu* cpu, uint32_t adr) {
   // assume mem is a pointer to a Snes
+#ifdef CPU_FAST_MEM
+  Snes *snes = (Snes*) cpu->mem;
+  uint8_t bank = adr >> 16, v;
+  uint16_t a = adr;
+  if((bank & 0xfe) == 0x7e) {
+    v = snes->ram[(bank & 1) << 16 | a];
+  } else if((a & 0x8000) && snes->cart->type == 1) {
+    Cart *cart = snes->cart;
+    v = cart->rom[((bank & 0x7f) << 15 | (a & 0x7fff)) & (cart->romSize - 1)];
+  } else if(a < 0x2000 && !(bank & 0x40)) {
+    v = snes->ram[a];
+  } else if(bank >= 0x70 && bank < 0x7e && snes->cart->type == 1 && snes->cart->ramSize) {
+    Cart *cart = snes->cart;  // SRAM
+    v = cart->ram[((bank & 0xf) << 15 | a) & (cart->ramSize - 1)];
+  } else {
+    return DCC_SLOW_READ(snes, adr);
+  }
+  snes->cpuMemOps++;
+  snes->cpuCyclesLeft += 8;
+#ifdef SNES_EMULATE_OPEN_BUS
+  snes->openBus = v;
+#endif
+  DCC_FAST_READ(adr, v);
+  return v;
+#else
   return snes_cpuRead((Snes*) cpu->mem, adr);
+#endif
 }
 
 static void cpu_write(Cpu* cpu, uint32_t adr, uint8_t val) {
   // assume mem is a pointer to a Snes
+#ifdef CPU_FAST_MEM
+  Snes *snes = (Snes*) cpu->mem;
+  uint8_t bank = adr >> 16;
+  uint16_t a = adr;
+  if((bank & 0xfe) == 0x7e) {
+    DCC_STORE(snes->ram[(bank & 1) << 16 | a], adr, val);
+  } else if(a < 0x2000 && !(bank & 0x40)) {
+    DCC_STORE(snes->ram[a], adr, val);
+  } else if(bank >= 0x70 && bank < 0x7e && !(a & 0x8000) && snes->cart->type == 1 && snes->cart->ramSize) {
+    Cart *cart = snes->cart;  // SRAM
+    DCC_STORE(cart->ram[((bank & 0xf) << 15 | a) & (cart->ramSize - 1)], adr, val);
+  } else {
+    DCC_SLOW_WRITE(snes, adr, val);
+    return;
+  }
+  snes->cpuMemOps++;
+  snes->cpuCyclesLeft += 8;
+#ifdef SNES_EMULATE_OPEN_BUS
+  snes->openBus = val;
+#endif
+#else
   snes_cpuWrite((Snes*) cpu->mem, adr, val);
+#endif
 }
 
 Cpu* cpu_init(void* mem, int memType) {
@@ -743,7 +812,7 @@ void DumpCpuHistory() {
 extern int g_dbg_ctr_theirs;
 
 static void cpu_doOpcode(Cpu* cpu, uint8_t opcode) {
-  if (cpu->k & 0x80 || cpu->sp < 0x150 && cpu->sp != 0x100) {
+  if (CPU_BAD_PROGRAM_BANK(cpu->k) || cpu->sp < 0x150 && cpu->sp != 0x100) {
     DumpCpuHistory();
     assert(0);
   }
@@ -778,7 +847,7 @@ restart:
         break;
       case 2: // rtl
         cpu->pc = cpu_pullWord(cpu) + 1;
-        cpu->k = cpu_pullByte(cpu) & 0x7f;
+        cpu->k = CPU_PROGRAM_BANK(cpu_pullByte(cpu));
         break;
       case 0xe5:
       case 0xe9:
@@ -1004,7 +1073,7 @@ restart:
       cpu_pushByte(cpu, cpu->k);
       cpu_pushWord(cpu, cpu->pc - 1);
       cpu->pc = value;
-      cpu->k = newK & 0x7f;
+      cpu->k = CPU_PROGRAM_BANK(newK);
       break;
     }
     case 0x23: { // and sr
@@ -1186,7 +1255,11 @@ restart:
       cpu_setFlags(cpu, cpu_pullByte(cpu));
       cpu->cyclesUsed++; // native mode: 1 extra cycle
       cpu->pc = cpu_pullWord(cpu);
+#ifdef CPU_PROGRAM_BANKS_FE_FF
+      cpu->k = CPU_PROGRAM_BANK(cpu_pullByte(cpu));  // (upstream: as pulled)
+#else
       cpu->k = cpu_pullByte(cpu);
+#endif
       break;
     }
     case 0x41: { // eor idx
@@ -1380,7 +1453,7 @@ restart:
         DumpCpuHistory();
         Die("The game has crashed!\n");
       }
-      cpu->k = new_k & 0x7f;
+      cpu->k = CPU_PROGRAM_BANK(new_k);
       cpu->pc = value;
       break;
     }
@@ -1490,7 +1563,7 @@ restart:
       }
 
       cpu->pc = cpu_pullWord(cpu) + 1;
-      cpu->k = cpu_pullByte(cpu) & 0x7f;
+      cpu->k = CPU_PROGRAM_BANK(cpu_pullByte(cpu));
       break;
     }
     case 0x6c: { // jmp ind
@@ -2177,7 +2250,7 @@ restart:
     case 0xdc: { // jml ial
       uint16_t adr = cpu_readOpcodeWord(cpu);
       cpu->pc = cpu_readWord(cpu, adr, (adr + 1) & 0xffff);
-      cpu->k = cpu_read(cpu, (adr + 2) & 0xffff) & 0x7f;
+      cpu->k = CPU_PROGRAM_BANK(cpu_read(cpu, (adr + 2) & 0xffff));
       break;
     }
     case 0xdd: { // cmp abx(r)
@@ -2395,3 +2468,7 @@ restart:
     }
   }
 }
+
+#ifdef CPU_DECODE_CACHE  // cpu.h: a hack's own code from decoded ROM instructions
+#include "cpu_decode.h"
+#endif

@@ -26,7 +26,7 @@ for f in "$ROOT"/src/*.c "$ROOT"/src/snes/*.c "$ROOT"/smb1/*.c "$ROOT"/smbll/*.c
   case "$(basename "$f")" in main.c|config.c|opengl.c|glsl_shader.c) continue ;; esac
   SRCS+=("$f")
 done
-CFLAGS=(-O2 -g -fno-strict-aliasing -w -DPPU_PIXEL_RGBA8 -DRTL_APU_QUEUE_LOCK
+CFLAGS=(-O2 -g -fno-strict-aliasing -w -DPPU_PIXEL_RGBA8 -DRTL_APU_QUEUE_LOCK -DPPU_MODE3
         -I"$ROOT" -I"$ROOT/src" -I"$ROOT/src/platform/3ds" -I"$ROOT/src/platform/3ds/include")
 
 build() {  # build NAME EXTRA_CFLAGS... -- EXTRA_SRCS...

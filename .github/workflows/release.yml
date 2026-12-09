@@ -1,0 +1,63 @@
+# A draft GitHub release with the ROM-free 3DS build for each tag vX.Y.Z (docs/RELEASING.md).
+# Needs no secret and no ROM: the build comes from the source alone. It is
+# tools/release/ci-build.sh, which runs the same way locally.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to build again, e.g. v1.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Build (ROM-free) and package
+        env:
+          # "false" in a public repository: the notes get a QR code of the .cia's download
+          # link for FBI (a private repository's downloads need a login: no QR).
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          podman --version
+          tools/release/ci-build.sh
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ver="$(tools/version.sh)"
+          draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          if [ "$draft" = false ]; then
+            echo "::error::release $TAG is already published; not changing it"
+            exit 1
+          elif [ "$draft" = true ]; then
+            echo "draft $TAG exists: replacing its files and notes"
+            gh release upload "$TAG" dist/release/* --clobber
+            gh release edit "$TAG" --title "smw3ds $ver" --notes-file dist/release-notes.md
+          else
+            gh release create "$TAG" dist/release/* --draft --verify-tag \
+              --title "smw3ds $ver" --notes-file dist/release-notes.md
+          fi
+          gh release view "$TAG" --json url,assets --jq '.url, .assets[].name'

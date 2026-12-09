@@ -11,6 +11,15 @@
 
 #define MY_CHANGES 1
 
+#ifdef SPC_DECODE_CACHE
+// The echo buffer's 4 bytes at adr (adr & 3 == 0) were written over decoded SPC700 code.
+static void __attribute__((noinline)) dsp_echoOverCode(const uint8_t *ram, uint16_t adr) {
+  for (int i = 0; i < 4; i++)
+    if (g_spc_dc_code[(adr + i) >> 3] >> ((adr + i) & 7) & 1)
+      spc_dcInvalidate(ram, adr + i);
+}
+#endif
+
 static const int rateValues[32] = {
   0, 2048, 1536, 1280, 1024, 768, 640, 512,
   384, 320, 256, 192, 160, 128, 96, 80,
@@ -53,11 +62,15 @@ static const uint16_t gaussValues[512] = {
   0x513, 0x514, 0x514, 0x515, 0x516, 0x516, 0x517, 0x517, 0x517, 0x518, 0x518, 0x518, 0x518, 0x518, 0x519, 0x519
 };
 
+#ifndef DSP_FAST
 static void dsp_cycleChannel(Dsp* dsp, int ch);
 static void dsp_handleEcho(Dsp* dsp, int* outputL, int* outputR);
+#endif
 static void dsp_handleGain(Dsp* dsp, int ch);
+#ifndef DSP_FAST
 static void dsp_decodeBrr(Dsp* dsp, int ch);
 static int16_t dsp_getSample(Dsp* dsp, int ch, int sampleNum, int offset);
+#endif
 static void dsp_handleNoise(Dsp* dsp);
 
 Dsp* dsp_init(uint8_t *ram) {
@@ -139,6 +152,239 @@ void dsp_saveload(Dsp *dsp, SaveLoadInfo *sli) {
 #define DSP_VOICE_OUT(dsp, i) ((dsp)->channel[i].sampleOut)
 #endif
 
+#ifdef DSP_FAST
+// DSP_FAST (3DS build): dsp_cycle with the same results (samples, ARAM, registers, state)
+// for less work per sample, which matters on the 3DS's ARM11 (the C sound player and
+// AddmusicK hacks' SPC700 both use it; tools/amk-audio-check.sh checks it against the
+// functions below with random states and with the game's music): a released voice at
+// gain 0 only counts its pitch and decodes (it stays silent until a key on), a voice's
+// interpolation only when its gain isn't 0, a voice at 0 isn't mixed, the echo input only
+// summed when it's written, the FIR filter skipped while its result is multiplied by 0 or
+// not written, the BRR filter chosen once per block of 16 samples, and dsp_getSamples a
+// copy when the block is 534 samples.
+static inline int dsp_clamp16(int v) {
+  return v < -0x8000 ? -0x8000 : (v > 0x7fff ? 0x7fff : v);
+}
+
+static void dsp_decodeBrrFast(Dsp* dsp, DspChannel* c, int ch) {
+  int16_t* buf = c->decodeBuffer;
+  buf[0] = buf[16];
+  buf[1] = buf[17];
+  buf[2] = buf[18];
+  const uint8_t* ram = dsp->apu_ram;
+  if(c->previousFlags == 1 || c->previousFlags == 3) {
+    uint16_t samplePointer = dsp->dirPage + 4 * c->srcn;
+    c->decodeOffset = ram[(samplePointer + 2) & 0xffff] | ram[(samplePointer + 3) & 0xffff] << 8;
+    if(c->previousFlags == 1) {
+      c->adsrState = 4;
+      c->gain = 0;
+    }
+    dsp->ram[0x7c] |= 1 << ch;
+  }
+  uint16_t off = c->decodeOffset;
+  uint8_t header = ram[off++];
+  int shift = header >> 4;
+  int filter = (header & 0xc) >> 2;
+  c->previousFlags = header & 0x3;
+  // The 16 nibbles, shifted (before the filter, which depends on the samples before).
+  int in[16];
+  for(int i = 0; i < 16; i += 2) {
+    uint8_t curByte = ram[off++];
+    in[i] = (int8_t) curByte >> 4;
+    in[i + 1] = (int8_t) (curByte << 4) >> 4;
+  }
+  if(shift <= 0xc) {
+    for(int i = 0; i < 16; i++) in[i] = (in[i] << shift) >> 1;
+  } else {
+    for(int i = 0; i < 16; i++) in[i] = (in[i] >> 3) << 12;
+  }
+  int old = c->old;
+  int older = c->older;
+  int16_t* out = buf + 3;
+#define DSP_BRR_LOOP(FILTER) \
+  for(int i = 0; i < 16; i++) { \
+    int s = in[i] + (FILTER); \
+    s = dsp_clamp16(s); \
+    s = ((int16_t) ((s & 0x7fff) << 1)) >> 1; /* clip 15-bit */ \
+    older = old; \
+    old = s; \
+    out[i] = s; \
+  }
+  switch(filter) {
+    case 0: DSP_BRR_LOOP(0) break;
+    case 1: DSP_BRR_LOOP(old + (-old >> 4)) break;
+    case 2: DSP_BRR_LOOP(2 * old + ((3 * -old) >> 5) - older + (older >> 4)) break;
+    default: DSP_BRR_LOOP(2 * old + ((13 * -old) >> 6) - older + ((3 * older) >> 4)) break;
+  }
+#undef DSP_BRR_LOOP
+  c->decodeOffset = off;
+  c->older = older;
+  c->old = old;
+}
+
+// One voice's step, as dsp_cycleChannel; returns its output (sampleOut).
+static inline int dsp_cycleChannelFast(Dsp* dsp, DspChannel* c, int ch) {
+  uint16_t pitch = c->pitch;
+  if(ch > 0 && c->pitchModulation) {
+    int factor = (c[-1].sampleOut >> 4) + 0x400;
+    pitch = (pitch * factor) >> 10;
+    if(pitch > 0x3fff) pitch = 0x3fff;
+  }
+  int newCounter = c->pitchCounter + pitch;
+  if(newCounter > 0xffff) {
+    dsp_decodeBrrFast(dsp, c, ch);
+  }
+  c->pitchCounter = newCounter;
+  if(c->adsrState == 4 && c->gain == 0) {  // released and silent: stays so (gain - 8 is 0)
+    dsp->ram[(ch << 4) | 8] = 0;
+    dsp->ram[(ch << 4) | 9] = 0;
+    c->sampleOut = 0;
+    return 0;
+  }
+  // (The sample comes after the envelope here: it doesn't change the decoded samples or
+  // the counter, and with a gain of 0 the sample isn't needed.)
+  if(dsp->reset) {
+    c->adsrState = 4;
+    c->gain = 0;
+  }
+  bool doingDirectGain = c->adsrState != 4 && c->useGain && c->directGain;
+  uint16_t rate = c->adsrState == 4 ? 0 : c->adsrRates[c->adsrState];
+  if(c->adsrState != 4 && !doingDirectGain && rate != 0) {
+    c->rateCounter++;
+  }
+  if(c->adsrState == 4 || (!doingDirectGain && c->rateCounter >= rate && rate != 0)) {
+    if(c->adsrState != 4) c->rateCounter = 0;
+    dsp_handleGain(dsp, ch);
+  }
+  if(doingDirectGain) c->gain = c->gainValue;
+  uint16_t gain = c->gain;
+  int16_t sample = 0;
+  if(gain) {
+    if(c->useNoise) {
+      sample = dsp->noiseSample;
+    } else {
+      // dsp_getSample
+      const int16_t* b = c->decodeBuffer + (c->pitchCounter >> 12);
+      int offset = (c->pitchCounter >> 4) & 0xff;
+      int out = (gaussValues[0xff - offset] * b[0]) >> 10;
+      out += (gaussValues[0x1ff - offset] * b[1]) >> 10;
+      out += (gaussValues[0x100 + offset] * b[2]) >> 10;
+      out = ((int16_t) (out & 0xffff)); // clip 16-bit
+      out += (gaussValues[offset] * b[3]) >> 10;
+      sample = dsp_clamp16(out) >> 1;
+    }
+    sample = (sample * gain) >> 11;
+  }
+  dsp->ram[(ch << 4) | 8] = gain >> 4;
+  dsp->ram[(ch << 4) | 9] = sample >> 7;
+  c->sampleOut = sample;
+  return sample;
+}
+
+void dsp_cycle(Dsp* dsp) {
+#if defined(APU_CODE_VARIANTS) && !defined(APU_CODE_COPY)
+  if(g_apu_code) {
+    ApuCode_DspCycle(dsp);
+    return;
+  }
+#endif
+#ifdef APU_PROFILE_HOOK
+  uint32_t prof_t0 = 0;
+  if(g_apu_prof.on && --g_apu_prof.dsp_countdown == 0) {
+    g_apu_prof.dsp_countdown = kApuProfEvery;
+    g_apu_prof.dsp_taken++;
+    prof_t0 = ApuProf_Ticks() | 1;
+  }
+#endif
+  int totalL = 0, totalR = 0;
+  int inL = 0, inR = 0;  // the echo input (dsp_handleEcho), only needed when it's written
+  bool echoWrites = dsp->echoWrites;
+  for(int i = 0; i < 8; i++) {
+    DspChannel* c = &dsp->channel[i];
+    int out = dsp_cycleChannelFast(dsp, c, i);
+    if(out == 0)  // adds 0 to the sums below
+      continue;
+#ifdef DSP_VOICE_GAIN
+    out = (out * dsp->voiceGain[i]) >> 8;
+#endif
+    int l = (out * c->volumeL) >> 6;
+    int r = (out * c->volumeR) >> 6;
+    totalL = dsp_clamp16(totalL + l);
+    totalR = dsp_clamp16(totalR + r);
+    if(c->echoEnable && echoWrites) {
+      inL = dsp_clamp16(inL + l);
+      inR = dsp_clamp16(inR + r);
+    }
+  }
+  totalL = dsp_clamp16((totalL * dsp->masterVolumeL) >> 7);
+  totalR = dsp_clamp16((totalR * dsp->masterVolumeR) >> 7);
+  // echo
+  uint8_t* ram = dsp->apu_ram;
+  uint16_t adr = dsp->echoBufferAdr + dsp->echoBufferIndex * 4;
+  int fi = dsp->firBufferIndex;
+  dsp->firBufferL[fi] = (int16_t) (ram[adr] + (ram[(adr + 1) & 0xffff] << 8));
+  dsp->firBufferL[fi] >>= 1;
+  dsp->firBufferR[fi] = (int16_t) (ram[(adr + 2) & 0xffff] + (ram[(adr + 3) & 0xffff] << 8));
+  dsp->firBufferR[fi] >>= 1;
+  int sumL = 0, sumR = 0;
+  if(dsp->echoVolumeL | dsp->echoVolumeR | (echoWrites ? dsp->feedbackVolume : 0)) {
+    const int8_t* fir = dsp->firValues;
+    const int16_t* bl = dsp->firBufferL;
+    const int16_t* br = dsp->firBufferR;
+#define DSP_FIR_TAP(i) \
+    sumL += (bl[(fi + i + 1) & 7] * fir[i]) >> 6; \
+    sumR += (br[(fi + i + 1) & 7] * fir[i]) >> 6;
+    DSP_FIR_TAP(0) DSP_FIR_TAP(1) DSP_FIR_TAP(2) DSP_FIR_TAP(3)
+    DSP_FIR_TAP(4) DSP_FIR_TAP(5) DSP_FIR_TAP(6)
+    sumL = (int16_t) (sumL & 0xffff); // clip 16-bit before the last addition
+    sumR = (int16_t) (sumR & 0xffff);
+    DSP_FIR_TAP(7)
+#undef DSP_FIR_TAP
+    sumL = dsp_clamp16(sumL);
+    sumR = dsp_clamp16(sumR);
+  }
+  totalL = dsp_clamp16(totalL + ((sumL * dsp->echoVolumeL) >> 7));
+  totalR = dsp_clamp16(totalR + ((sumR * dsp->echoVolumeR) >> 7));
+  if(echoWrites) {
+    inL = dsp_clamp16(inL + ((sumL * dsp->feedbackVolume) >> 7)) & 0xfffe;
+    inR = dsp_clamp16(inR + ((sumR * dsp->feedbackVolume) >> 7)) & 0xfffe;
+    ram[adr] = inL & 0xff;
+    ram[(adr + 1) & 0xffff] = inL >> 8;
+    ram[(adr + 2) & 0xffff] = inR & 0xff;
+    ram[(adr + 3) & 0xffff] = inR >> 8;
+#ifdef SPC_DECODE_CACHE
+    if (g_spc_dc_code[adr >> 3] & (0xf << (adr & 4)))  // over decoded SPC700 code (spc_decode.h)
+      dsp_echoOverCode(ram, adr);
+#endif
+  }
+  dsp->firBufferIndex = (fi + 1) & 7;
+  dsp->echoBufferIndex++;
+  if(--dsp->echoRemain == 0) {
+    dsp->echoRemain = dsp->echoDelay;
+    dsp->echoBufferIndex = 0;
+  }
+  if(dsp->mute) {
+    totalL = 0;
+    totalR = 0;
+  }
+  dsp_handleNoise(dsp);
+  if (dsp->sampleOffset < 534) {
+    dsp->sampleBuffer[dsp->sampleOffset * 2] = totalL;
+    dsp->sampleBuffer[dsp->sampleOffset * 2 + 1] = totalR;
+    dsp->sampleOffset++;
+  }
+  dsp->evenCycle = !dsp->evenCycle;
+#ifdef APU_PROFILE_HOOK
+  if(prof_t0) {
+    uint32_t dt = ApuProf_Ticks() - prof_t0;
+    if(dt < kApuProfMaxTicks) {
+      g_apu_prof.dsp_ticks += dt;
+      g_apu_prof.dsp_n++;
+    }
+  }
+#endif
+}
+#else
 void dsp_cycle(Dsp* dsp) {
   int totalL = 0;
   int totalR = 0;
@@ -168,6 +414,7 @@ void dsp_cycle(Dsp* dsp) {
   }
   dsp->evenCycle = !dsp->evenCycle;
 }
+
 
 static void dsp_handleEcho(Dsp* dsp, int* outputL, int* outputR) {
   // get value out of ram
@@ -220,6 +467,10 @@ static void dsp_handleEcho(Dsp* dsp, int* outputL, int* outputR) {
     dsp->apu_ram[(adr + 1) & 0xffff] = inL >> 8;
     dsp->apu_ram[(adr + 2) & 0xffff] = inR & 0xff;
     dsp->apu_ram[(adr + 3) & 0xffff] = inR >> 8;
+#ifdef SPC_DECODE_CACHE
+    if (g_spc_dc_code[adr >> 3] & (0xf << (adr & 4)))  // over decoded SPC700 code (spc_decode.h)
+      dsp_echoOverCode(dsp->apu_ram, adr);
+#endif
   }
   // handle indexes
   dsp->firBufferIndex++;
@@ -294,6 +545,8 @@ static void dsp_cycleChannel(Dsp* dsp, int ch) {
   dsp->channel[ch].sampleOut = sample;
 }
 
+#endif  // DSP_FAST
+
 static void dsp_handleGain(Dsp* dsp, int ch) {
   switch(dsp->channel[ch].adsrState) {
     case 0: { // attack
@@ -346,6 +599,7 @@ static void dsp_handleGain(Dsp* dsp, int ch) {
   }
 }
 
+#ifndef DSP_FAST
 static int16_t dsp_getSample(Dsp* dsp, int ch, int sampleNum, int offset) {
   int16_t news = dsp->channel[ch].decodeBuffer[sampleNum + 3];
   int16_t olds = dsp->channel[ch].decodeBuffer[sampleNum + 2];
@@ -413,6 +667,7 @@ static void dsp_decodeBrr(Dsp* dsp, int ch) {
   dsp->channel[ch].older = older;
   dsp->channel[ch].old = old;
 }
+#endif
 
 static void dsp_handleNoise(Dsp* dsp) {
   if(dsp->noiseRate != 0) {
@@ -430,7 +685,16 @@ uint8_t dsp_read(Dsp* dsp, uint8_t adr) {
   return dsp->ram[adr];
 }
 
+#if defined(DSP_WRITE_LOG) && !defined(APU_CODE_COPY)
+// Tool builds only (tools/amk-driver-check.sh): called on every register write, the
+// SPC700's (apu.c) and the C sound player's alike, before the write takes effect.
+void (*g_dsp_write_log)(Dsp* dsp, uint8_t adr, uint8_t val);
+#endif
+
 void dsp_write(Dsp* dsp, uint8_t adr, uint8_t val) {
+#ifdef DSP_WRITE_LOG
+  if(g_dsp_write_log) g_dsp_write_log(dsp, adr, val);
+#endif
   int ch = adr >> 4;
   switch(adr) {
     case 0x00: case 0x10: case 0x20: case 0x30: case 0x40: case 0x50: case 0x60: case 0x70: {
@@ -576,6 +840,13 @@ void dsp_write(Dsp* dsp, uint8_t adr, uint8_t val) {
 }
 
 void dsp_getSamples(Dsp* dsp, int16_t* sampleData, int samplesPerFrame) {
+#ifdef DSP_FAST
+  if(samplesPerFrame == 534) {  // one to one (the 3DS's audio blocks): the loop below copies
+    memcpy(sampleData, dsp->sampleBuffer, sizeof(dsp->sampleBuffer));
+    dsp->sampleOffset = 0;
+    return;
+  }
+#endif
   // resample from 534 samples per frame to wanted value
   double adder = 534.0 / samplesPerFrame;
   double location = 0.0;

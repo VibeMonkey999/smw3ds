@@ -1,8 +1,23 @@
 #include "consts.h"
 #include "funcs.h"
 #include "smw_rtl.h"
+#include "smw_randomizer.h"
 #include "variables.h"
 #include "assets/smw_assets.h"
+#include "smw_amk.h"
+#include "smw_uberasm.h"
+#include "smw_custom_sprites.h"
+#include "lm_old.h"  // LM_333, LM_TILEMAPS, LM_GENTILE_HI0/1: Lunar Magic before 3.00 (SMW_LM_OLD)
+#ifdef SMW_LM_NEWER
+#include "lm_newer_ow.h"  // LmGameTable, LmGamePatch: a hack's own game tables and code
+#endif
+#ifdef SMW_LM_OLD
+// Lunar Magic: the menus' background colour is $0701's, but before 3.00 a hack can still have
+// the game's LDA #$39C9 / #$7393 ($00:9B1C, $00:9CD3).
+#define LM_MENU_COLOR(c) (g_lunar_magic && !(LmOld_Flags() & kLmOld_GameMenuColors) ? palettes_background_color : (c))
+#else
+#define LM_MENU_COLOR(c) (g_lunar_magic ? palettes_background_color : (c))
+#endif
 
 static FuncV *const kInitAndMainLoop_GameModePtrs[42] = {
     &GameMode00_LoadNintendoPresents,
@@ -128,6 +143,9 @@ const uint8 kGameModeXX_FadeInOrOut_DATA_009F2F[2] = { 0x1, 0xff,  };
 const uint8 kGameModeXX_FadeInOrOut_DATA_009F31[2] = { 0xf0, 0x10,  };
 const uint8 kGameModeXX_FadeInOrOut_DATA_009F33[2] = { 0xf, 0x0,  };
 static const uint8 kInitializeLevelLayer3_DATA_009F88[48] = { 0x1, 0x2, 0xc0, 0x1, 0x80, 0x81, 0x1, 0x2, 0xc0, 0x1, 0x2, 0x81, 0x1, 0x2, 0x80, 0x1, 0x2, 0x81, 0x1, 0x2, 0x81, 0x1, 0x2, 0xc0, 0x1, 0x2, 0xc0, 0x1, 0x2, 0x81, 0x1, 0x2, 0x80, 0x1, 0x2, 0x80, 0x1, 0x2, 0x80, 0x1, 0x2, 0x81, 0x1, 0x2, 0x81, 0x1, 0x2, 0x80,  };
+#ifdef SMW_LM_NEWER  // a hack's own values (lm_newer_ow.c, chunk "GTAB")
+#define kInitializeLevelLayer3_DATA_009F88 LmGameTable(0x009F88, kInitializeLevelLayer3_DATA_009F88, 48)
+#endif
 static const uint16 kGameMode0C_LoadOverworld_DATA_00A06B[7] = { 0x0, 0xffef, 0xffef, 0xffef, 0xf0, 0xf0, 0xf0,  };
 static const uint16 kGameMode0C_LoadOverworld_DATA_00A079[7] = { 0x0, 0xffd8, 0x80, 0x128, 0xffd8, 0x80, 0x128,  };
 static const uint8 kGameMode14_InLevel_GrndShakeDispYLo[4] = { 0xfe, 0x0, 0x2, 0x0,  };
@@ -149,6 +167,11 @@ static const uint8 kUploadGraphicsFiles_SpriteGFXList[104] = {
   0x0, 0x1, 0x13, 0x4, 0x0, 0x1, 0x6, 0x11, 0x0, 0x1, 0x13, 0x20, 0x0, 0x1, 0x13, 0xf, 0x0, 0x1, 0x13, 0x23, 0x0, 0x1, 0xd, 0x14, 0x0, 0x1, 0x24, 0xe, 0x0, 0x1, 0xa, 0x22, 0x0, 0x1, 0x13, 0xe, 0x0, 0x1, 0x13, 0x14, 0x0, 0x0, 0x0, 0x8, 0x10, 0xf, 0x1c, 0x1d, 0x0, 0x1, 0x24, 0x22, 0x0, 0x1, 0x25, 0x22, 0x0, 0x22, 0x13, 0x2d, 0x0, 0x1, 0xf, 0x22, 0x0, 0x26, 0x2e, 0x22, 0x21, 0xb, 0x25, 0xa, 0x0, 0xd, 0x24, 0x22, 0x2c, 0x30, 0x2d, 0xe,  };
 static const uint8 kUploadGraphicsFiles_FGAndBGGFXList[104] = { 0x14, 0x17, 0x19, 0x15, 0x14, 0x17, 0x1b, 0x18, 0x14, 0x17, 0x1b, 0x16, 0x14, 0x17, 0xc, 0x1a, 0x14, 0x17, 0x1b, 0x8, 0x14, 0x17, 0xc, 0x7, 0x14, 0x17, 0xc, 0x16, 0x14, 0x17, 0x1b, 0x15, 0x14, 0x17, 0x19, 0x16, 0x14, 0x17, 0xd, 0x1a, 0x14, 0x17, 0x1b, 0x8, 0x14, 0x17, 0x1b, 0x18, 0x14, 0x17, 0x19, 0x1f, 0x14, 0x17, 0xd, 0x7, 0x14, 0x17, 0x19, 0x1a, 0x14, 0x17, 0x14, 0x14, 0xe, 0xf, 0x17, 0x17, 0x1c, 0x1d, 0x8, 0x1e, 0x1c, 0x1d, 0x8, 0x1e, 0x1c, 0x1d, 0x8, 0x1e, 0x1c, 0x1d, 0x8, 0x1e, 0x1c, 0x1d, 0x8, 0x1e, 0x1c, 0x1d, 0x8, 0x1e, 0x1c, 0x1d, 0x8, 0x1e, 0x14, 0x17, 0x19, 0x2c, 0x19, 0x17, 0x1b, 0x18,  };
 static const uint8 kUploadGraphicsFiles_DATA_00A9D2[4] = { 0x78, 0x70, 0x68, 0x60,  };
+#ifdef SMW_LM_NEWER  // a hack's own files per tileset (lm_newer_ow.c, chunk "GTAB"; old Lunar Magic
+                     // hacks' overworld ExGFX)
+#define kUploadGraphicsFiles_SpriteGFXList LmGameTable(0x00A8C3, kUploadGraphicsFiles_SpriteGFXList, 104)
+#define kUploadGraphicsFiles_FGAndBGGFXList LmGameTable(0x00A92B, kUploadGraphicsFiles_FGAndBGGFXList, 104)
+#endif
 static const uint8 kBufferPalettesRoutines_DATA_00ABD3[12] = { 0x0, 0x18, 0x30, 0x48, 0x60, 0x78, 0x90, 0xa8, 0x0, 0x14, 0x28, 0x3c,  };
 static const uint8 kBufferPalettesRoutines_DATA_00AD1E[7] = { 0x1, 0x0, 0x3, 0x4, 0x3, 0x5, 0x2,  };
 static const uint8 kUpdatePaletteFromIndexedTable_DATA_00AE41[3] = { 0x0, 0x5, 0xa,  };
@@ -324,6 +347,9 @@ static const uint8 kUpdateHDMAWindowBuffer_KeyholeHDMAData[] = {
 
 
 void SmwVectorReset() {
+#ifdef SMW_UBERASM
+  if (!Uber_PowerOnHeld()) {  // (else the hack's power-on code below goes on in this frame)
+#endif
 //  xWriteReg(NMITIMEN, 0);
 //  xWriteReg(HDMAEN, 0);
   RtlApuWrite(APUI00, 0);
@@ -331,6 +357,15 @@ void SmwVectorReset() {
   RtlApuWrite(APUI02, 0);
   RtlApuWrite(APUI03, 0);
   RtlPpuWrite(INIDISP, 0x80);
+#ifdef SMW_UBERASM
+  }
+  // The hack's own code at $008023-$00804D (an emulator check, a warning screen with frames of
+  // its own, its own routine at $7F8000) runs up to $00804E (it builds that routine).
+  int power_on = Uber_PowerOn();
+  if (power_on < 0)  // its own frames: the reset goes on next frame (SmwRunOneFrameOfGame)
+    return;
+  if (!power_on) {
+#endif
   *(uint16 *)reset_sprites_y_function_in_ram = 0xf0a9;
   uint16 v0 = 381;
   int16 v1 = 0x3fd;
@@ -340,36 +375,82 @@ void SmwVectorReset() {
     v1 -= 4;
     v0 -= 3;
   } while ((v0 & 0x8000) == 0);
+#ifdef SMW_UBERASM
+  }
+#endif
   reset_sprites_y_function_in_ram[386] = 107;
+#ifdef SMW_UBERASM
+  Uber_Run(kUber_GlobalInit);  // a hack's UberASM global init ($00804E)
+  Uber_OamClearInit();  // the routine at $7F8000 the hack's code built, if not the game's
+#endif
   HandleSPCUploads_UploadSPCEngine();
   misc_game_mode = 0;
   misc_intro_level_flag = 0;
   InitializeFirst8KBOfRAM();
   HandleSPCUploads_UploadSamples();
   SetupHDMAWindowingEffects();
-  RtlPpuWrite(OBSEL, 3);
+  UBER_CALL_SITE(0x8064, RtlPpuWrite(OBSEL, 3));  // a hack's code at $008064 (VWF's init)
   ++waiting_for_vblank;
 }
 
 void SmwRunOneFrameOfGame_Internal() {
   assert(waiting_for_vblank != 0);
+#ifdef SMW_UBERASM
+  // A hack's code that waits for the NMI in the main loop holds the frame (its own frame loop,
+  // smw_uberasm.c): the next frames go on in it, not in the main loop.
+  jmp_buf jb;
+  if (!setjmp(jb)) {  // (the hack's code: longjmp, it waits, or its game mode part is over)
+    Uber_FrameBegin(&jb);
+    bool held = Uber_Holding();
+    if (held && !Uber_HoldResume()) {  // (its game mode part is left out where it's back)
+#ifdef SMW_WIDESCREEN
+      SmwWide_Update();
+#endif
+    } else {
+      if (!held)  // (else the global main's code that held the frames is back: the frame goes on)
+        Uber_Run(kUber_GlobalMain);  // a hack's UberASM global main ($00806B)
+      ++counter_global_frames;
+#ifdef SMW_WIDESCREEN
+      SmwWide_Update();
+#endif
+      InitAndMainLoop_ProcessGameMode();
+    }
+  }
+  Uber_FrameEnd();
+#else
   ++counter_global_frames;
 #ifdef SMW_WIDESCREEN
   SmwWide_Update();
 #endif
   InitAndMainLoop_ProcessGameMode();
+#endif
 #ifdef SMW_WIDESCREEN
   SmwWide_EndFrame();
+#endif
+#ifdef SMW_UBERASM
+  if (Uber_Holding())  // the main loop's end waits for it
+    return;
+#endif
+#ifdef SMW_AMK
+  Amk_MainLoopEnd();  // an AddmusicK hack's sound requests and song uploads ($008075)
 #endif
   waiting_for_vblank = 0;
 }
 
 void ResetSpritesFunc(int wh) {
+#ifdef SMW_UBERASM
+  if (!wh && Uber_OamClear())  // JSL $7F8000: the hack's own routine there (its power-on code's)
+    return;
+#endif
   for (; wh < 128; wh++)
     g_ram[0x201 + wh * 4] = 0xf0;
 }
 
 void HandleSPCUploads_UploadSPCEngine() {  // 0080e8
+#ifdef SMW_AMK
+  if (Amk_UploadEngine())  // an AddmusicK hack: its own engine (its patch at $008052)
+    return;
+#endif
   HandleSPCUploads_UploadDataToSPC(kSpcEngine);
 }
 
@@ -387,6 +468,14 @@ void HandleSPCUploads_UploadOverworldMusicBank() {  // 00810e
 }
 
 void HandleSPCUploads_StrtSPCMscUpld(const uint8 *p) {  // 00811d
+#ifdef SMW_AMK
+  if (g_amk_active) {  // AddmusicK skips SMW's sample and music bank uploads; a sound
+    // system of the hack's own runs its routine there (smw_amk.c)
+    Amk_BankUpload(p == kSpcSamples ? 0x80FD : p == kSpcOverworldMusicBank ? 0x810E :
+                   p == kSpcLevelMusicBank ? 0x8148 : 0x8159);
+    return;
+  }
+#endif
   HandleSPCUploads_UploadDataToSPC(p);
   for (uint8 i = 3; (i & 0x80) == 0; --i) {
     RtlApuWrite((SnesRegs)(i + APUI00), 0);
@@ -407,8 +496,18 @@ void HandleSPCUploads_UploadCreditsMusicBank() {  // 008159
 }
 
 void SmwVectorNMI() {
+#ifdef SMW_UBERASM
+  Uber_Run(kUber_Nmi);  // a hack's UberASM NMI code ($008176)
+#endif
   int trigger_line = -1;
   uint8 v0 = io_music_ch1;
+#ifdef SMW_AMK
+  // AddmusicK hacks send these from the main loop instead (Amk_MainLoopEnd; AMK NOPs
+  // this part of the NMI); a sound system of the hack's own runs its code here.
+  if (g_amk_active)
+    Amk_NmiSound();
+  else {
+#endif
   if (io_music_ch1  || g_ram[kSmwRam_APUI02] == io_copy_of_music_ch1) {
     RtlApuWrite(APUI02, v0);
     io_copy_of_music_ch1 = v0;
@@ -420,11 +519,26 @@ void SmwVectorNMI() {
   io_sound_ch1 = 0;
   io_sound_ch2 = 0;
   io_sound_ch3 = 0;
+#ifdef SMW_AMK
+  }
+#endif
+#ifdef SMW_UBERASM
+  Uber_CallSite(0x81AA);  // a hack's HDMA code at LDA #$80 : STA $2100 : STZ $420C ($0081AA)
+#endif
   RtlPpuWrite(W12SEL, mirror_bg1_and2_window_mask_settings);
   RtlPpuWrite(W34SEL, mirror_bg3_and4_window_mask_settings);
   RtlPpuWrite(WOBJSEL, mirror_object_and_color_window_settings);
   RtlPpuWrite(CGWSEL, mirror_color_math_initial_settings);
+#ifdef SMW_UBERASM
+  // A hack's code at LDA $0D9B : BPL ($0081C6: JUMP½'s status bar palettes, "mode 7 in
+  // levels" patches): the path it took.
+  bool nmi_mode7 = (misc_nmito_use_flag & 0x80) != 0;
+  if (Uber_CallSite(0x81C6) && Uber_SiteReturn())
+    nmi_mode7 = Uber_SiteReturn() == 0x82C4;
+  if (!nmi_mode7) {
+#else
   if ((misc_nmito_use_flag & 0x80) == 0) {
+#endif
     RtlPpuWrite(CGADSUB, mirror_color_math_select_and_enable & 0xFB);
     RtlPpuWrite(BGMODE, 9);
     if (waiting_for_vblank) {
@@ -452,23 +566,34 @@ LABEL_24:
         RtlPpuWriteTwice(BG1HOFS, mirror_current_layer1_xpos);
         RtlPpuWriteTwice(BG1VOFS, shaking_layer1_disp_y + mirror_current_layer1_ypos);
         RtlPpuWriteTwice(BG2HOFS, mirror_current_layer2_xpos + WIDE_BG_DX(1));
+#ifdef SMW_UBERASM  // a hack's code at $008270 (the high byte's write: smw_uberasm.c)
+        RtlPpuWrite(BG2VOFS, mirror_current_layer2_ypos);
+        if (!Uber_CallSite(0x8270))
+          RtlPpuWrite(BG2VOFS, mirror_current_layer2_ypos >> 8);
+#else
         RtlPpuWriteTwice(BG2VOFS, mirror_current_layer2_ypos);
+#endif
         if (misc_nmito_use_flag)
           goto LABEL_25;
+#ifdef SMW_UBERASM
+        if (Uber_CallSite(0x8275)) {  // a hack's status bar IRQ setup ($008275, smw_uberasm.c)
+          trigger_line = Uber_IrqLine();
+          goto exit_routine;
+        }
+#endif
         trigger_line = 36;
         goto LABEL_28_EnableVtimeL;
       }
       UploadOverworldExAnimationData();
       UploadPlayerGFX();
     } else {
-      if (!(misc_nmito_use_flag & 1))
-        UploadStatusBarTilemap();
+      UBER_CALL_SITE(0x81F2, if (!(misc_nmito_use_flag & 1)) UploadStatusBarTilemap());  // $0081F2
       if (misc_currently_active_boss_end_cutscene == 8) {
         if (flag_update_credits_background)
           UpdateCreditsBackground();
         goto LABEL_17;
       }
-      if (g_lunar_magic)
+      if (LM_TILEMAPS)
         LmHook_UploadLevelLayer1And2Tilemaps();
       else
         UploadLevelLayer1And2Tilemaps();
@@ -499,9 +624,16 @@ LABEL_22:
           goto LABEL_36;
       }
     }
+#ifdef SMW_UBERASM
+    if (Uber_CallSite(0x82E8))  // a hack's code in place of the next two calls ($0082E8)
+      goto LABEL_36_hack;
+#endif
     UploadStatusBarTilemap();
 LABEL_36:
     UpdatePaletteFromIndexedTable();
+#ifdef SMW_UBERASM
+LABEL_36_hack:
+#endif
     LoadStripeImage();
     UploadOAMBuffer();
     PollJoypadInputs();
@@ -515,9 +647,9 @@ LABEL_36:
   RtlPpuWriteTwice(M7D, WORD(mirror_m7_matrix_dlo));
   SetMode7PPUPointersAndLayer1Scroll();
   if (!(misc_nmito_use_flag & 1)) {
-    trigger_line = 36;
+    trigger_line = UBER_ROM_BYTE(0x835D, 36);
     if ((misc_nmito_use_flag & 0x40) != 0 && kPlayerState00_DATA_00F8E8[misc_currently_active_boss] == 42) {
-      trigger_line = 45;
+      trigger_line = UBER_ROM_BYTE(0x8370, 45);
     }
   LABEL_28_EnableVtimeL:
     flag_irqto_use = 0;
@@ -537,6 +669,12 @@ exit_routine:
 
 void SmwVectorIRQ() {
   int trigger_line = -1;
+#ifdef SMW_UBERASM
+  if (!(misc_nmito_use_flag & 0x80) && Uber_CallSite(0x838C)) {  // a hack's status bar IRQ ($00838C)
+    RtlEnableVirq(Uber_IrqLine());
+    return;
+  }
+#endif
   if ((misc_nmito_use_flag & 0x80) != 0) {
     if ((misc_nmito_use_flag & 0x40) != 0) {
       if (flag_irqto_use) {
@@ -593,6 +731,10 @@ void CompressOamEntExt() {  // 008494
 }
 
 void LoadStripeImage() {  // 0085d2
+#ifdef SMW_UBERASM
+  if (Uber_Routine(kUberR_Stripe))  // a hack's patched routine (smw_uberasm.c)
+    return;
+#endif
   if (graphics_stripe_image_to_upload)
     graphics_stripe_image_to_upload += 0;
   const uint8 *p = (graphics_stripe_image_to_upload == 0) ? stripe_image_upload_data : kLoadStripeImagePtrs(graphics_stripe_image_to_upload / 3).ptr;
@@ -633,11 +775,18 @@ void PollJoypadInputs() {  // 008650
   io_controller_hold2 = *(&io_controller_hold2_copyp1 + v0);
   io_controller_press1 = *(&io_controller_press1_copyp1 + v0) | *(&io_controller_press2_copyp1 + v0) & 0x40;
   io_controller_press2 = *(&io_controller_press2_copyp1 + v0);
+#ifdef SMW_UBERASM
+  HACK_SITE(0x86C1, &(HackRegs){ .x = v0 });  // a hack's code at LDA $0DA8,x : STA $18 (input masks)
+#endif
 }
 
 void GameMode14_InLevel_0086C7() {  // 0086c7
   for (int16 i = 98; i >= 0; i -= 2)
     *(uint16 *)&sprites_oamtile_size_buffer[(uint16)i] = 514;
+#ifdef SMW_UBERASM
+  if (HACK_SITE(0x86DA, &(HackRegs){ .a = 0xF0 }))  // a hack's JSL into its own OAM clear (LDA #$F0 : JSL $7F812E)
+    return;
+#endif
   ResetSpritesFunc(100);
 }
 
@@ -658,7 +807,7 @@ void UploadLevelLayer1And2Tilemaps() {  // 0087ad
   }
   LOBYTE(blocks_layer1_vramupload_address) = 0;
   if ((uint8)blocks_layer2_vramupload_address) {
-    uint8 size = g_lunar_magic ? 0x40 : 0x2c;
+    uint8 size = LM_TILEMAPS ? 0x40 : 0x2c;
     if ((misc_level_layout_flags & 2) != 0) {
       SmwCopyToVram(swap16(blocks_layer2_vramupload_address), g_ram + 0x1ce8, 0x40);
       SmwCopyToVram(swap16(blocks_layer2_vramupload_address) + 0x400, g_ram + 0x1d28, 0x40);
@@ -743,6 +892,10 @@ static const uint8 kStatusBarTilemap_TopRow[8] = { 0x3A,0x38,0x3B,0x38,0x3B,0x38
 static const uint8 kStatusBarTilemap_SomeRow[8] = { 0x3A,0xB8,0x3B,0xB8,0x3B,0xB8,0x3A,0xF8 };
 
 void InitializeStatusBarTilemap() {  // 008cff
+#ifdef SMW_UBERASM
+  if (Uber_Routine(kUberR_StatusBarInit))  // a hack's own status bar (smw_uberasm.c)
+    return;
+#endif
   SmwCopyToVram(0x502e, kStatusBarTilemap_TopRow, 8);
   SmwCopyToVram(0x5042, kStatusBarTilemap_SecondRow, 0x38);
   SmwCopyToVram(0x5063, kStatusBarTilemap_SecondRow + 0x38, 0x36);
@@ -758,12 +911,28 @@ void InitializeStatusBarTilemap() {  // 008cff
 }
 
 void UploadStatusBarTilemap() {  // 008dac
+#ifdef SMW_UBERASM
+  if (Uber_Routine(kUberR_StatusBarUpload))  // a hack's own status bar (smw_uberasm.c)
+    return;
+#endif
   SmwCopyToVramLow(0x5042, g_ram + 0xef9, 0x1c);
   SmwCopyToVramLow(0x5063, g_ram + 0xf15, 0x1b);
 }
 
 void UpdateStatusBarCounters() {  // 008e1a
+#ifdef SMW_UBERASM
+  if (Uber_StatusBar())  // a hack's own status bar: its whole routine (smw_uberasm.c)
+    return;
+  // A hack's UberASM status bar code ($008E1A). Some hacks' own status bar replaces the
+  // game's and jumps to its end (the RTS at $008FF9) instead of back to $008E1F.
+  if (Uber_Run(kUber_StatusBar) && Uber_LastReturn() && Uber_LastReturn() != 0x8E1F)
+    return;
+#endif
   if (!(flag_sprites_locked | timer_end_level) && misc_nmito_use_flag != 0xC1 && !SMW_CHEAT_ON(kSmwCheat_InfiniteTime) &&
+#ifdef SMW_RANDOMIZER
+      // $03:D6AC: the timer stopped when it ran out ($0F30 = 0xFF)
+      !(RANDO_ON && g_rando_level.timeup_fix && (misc_status_bar_tilemap[55] & 0x80)) &&
+#endif
       (--misc_status_bar_tilemap[55] & 0x80) != 0) {
     misc_status_bar_tilemap[55] = 40;
     if (counter_timer_ones | (uint8)(counter_timer_tens | counter_timer_hundreds)) {
@@ -773,7 +942,13 @@ void UpdateStatusBarCounters() {  // 008e1a
         *(&counter_timer_hundreds + i) = 9;
       }
       if (!counter_timer_hundreds && (counter_timer_ones & counter_timer_tens) == 9)
-        io_sound_ch1 = -1;
+        AMK_SFX(0x8E5B, io_sound_ch1, 0xFF);  // the hurry-up
+#ifdef SMW_RANDOMIZER
+      // $03:D6BE: the timer ran out (stops it, and TIME UP is shown)
+      if (RANDO_ON && g_rando_level.timeup_fix &&
+          !(counter_timer_ones | (uint8)(counter_timer_tens | counter_timer_hundreds)))
+        misc_status_bar_tilemap[55] = 0xFF;
+#endif
       if (!(counter_timer_ones | (uint8)(counter_timer_tens | counter_timer_hundreds)))
         DamagePlayer_Kill();
     }
@@ -837,6 +1012,10 @@ void UpdateStatusBarCounters() {  // 008e1a
 //  r0 = 0;
 //  r1 = 0;
   uint16 r2w = *(&player_mario_bonus_stars + player_current_character);
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON && g_rando_ow.bonus_exits)
+    r2w = counter_events_triggered;  // $00:8F8F LDA $1F2E: the exits done
+#endif
   UpdateStatusBarCounters_009051(9, 0x10, r2w);
   uint8 ii;
   for (ii = 0; ii != 1; ++ii) {
@@ -939,12 +1118,27 @@ void UpdateStatusBarCounters_DrawItemBoxItem() {  // 009079
 void GameMode12_PrepareLevel_00919B() {  // 00919b
   if (player_current_state == 10) {
     GameMode14_InLevel_HandlePlayerState();
-  } else if (!counter_sublevels_entered) {
+  } else
+#ifdef SMW_UBERASM
+  if (Uber_CallSite(0x91A6)) {  // a hack's code at $0091A6 (the Retry System's checkpoint)
+    if (Uber_SiteReturn() == 0x91AB)  // it goes on at the game's LDA #$1E : STA $0DC0
+      counter_green_star_block = 30;
+  } else
+#endif
+  if (!counter_sublevels_entered) {
     counter_green_star_block = 30;
   }
 }
 
 void DrawLoadingLetters() {  // 0091b1
+#ifdef SMW_UBERASM
+  uint32 back = HACK_SITE(0x91B1, &(HackRegs){ 0 });  // a hack's version (nsmw1: its level-name card)
+  if (back) {
+    if (back == 0x8494)  // (its JMP $8494, as the game's)
+      CompressOamEntExt();
+    return;
+  }
+#endif
   BufferLoadingLetterTiles();
   uint8 v0 = 0;
   uint8 v1 = -80;
@@ -959,7 +1153,11 @@ void DrawLoadingLetters() {  // 0091b1
   uint8 v2 = 112;
   do {
     r0w = DrawLoadingLetters_Draw(v0++, v2, r0w);
+#ifdef SMW_UBERASM  // a hack's BNE in place of the BEQ at $0091DB: the other player's letters
+    if (v0 == 8 && !SMW_PLAYER_LOOK() == (Uber_RomByte(0x91DB) == 0xD0))
+#else
     if (v0 == 8 && SMW_PLAYER_LOOK())
+#endif
       v0 = 14;
     v2 -= 8;
   } while (v2);
@@ -1056,8 +1254,26 @@ void SetEnemyRollcallParallaxHDMA() {  // 0092ed
 }
 
 void InitAndMainLoop_ProcessGameMode() {  // 009322
+#ifdef SMW_UBERASM
+  // A hack's UberASM game mode code: 1.x runs before the game's routine, 2.0 calls the
+  // routine itself (SmwGameModeRoutine) and runs its "end" code after it.
+  if (Uber_Run(kUber_GameMode) && Uber_RanGameMode())
+    return;
+  if (g_uber_active && misc_game_mode >= 42)  // its own game mode: only its code runs
+    return;
+  Uber_CallSiteV(0x86E2, misc_game_mode);  // a hack's code in the pointer table call ($0086E2: VWF's init)
+  if (Uber_GameModeRoutine(misc_game_mode))  // the hack's own routine for the mode (smw_uberasm.c)
+    return;
+#endif
   kInitAndMainLoop_GameModePtrs[misc_game_mode]();
 }
+
+#ifdef SMW_UBERASM
+void SmwGameModeRoutine(uint8 mode) {
+  if (!Uber_GameModeRoutine(mode))
+    kInitAndMainLoop_GameModePtrs[mode]();
+}
+#endif
 
 void TurnOffIO() {  // 00937d
 //  WriteReg(NMITIMEN, 0);
@@ -1066,6 +1282,10 @@ void TurnOffIO() {  // 00937d
 }
 
 void GameMode00_LoadNintendoPresents() {  // 009391
+#ifdef SMW_UBERASM
+  if (Uber_Routine(kUberR_Presents))  // a hack's own Nintendo Presents screen (smw_uberasm.c)
+    return;
+#endif
   ClearLayer3Tilemap();
   SetStandardPPUSettings();
   UploadGraphicsFiles_Layer3();
@@ -1079,7 +1299,10 @@ void GameMode00_LoadNintendoPresents() {  // 009391
     v0 -= 4;
   }
   oam_buf_ext[0] = -86;
-  io_sound_ch3 = 1;
+#ifdef SMW_RANDOMIZER
+  if (!Rando_SoundStore(0x93C0, false))  // pogyo: Yoshi's "ow" on another port
+#endif
+  AMK_STORE(0x93C0, io_sound_ch3, 1);  // AMK: the "Nintendo presents" song
   timer_title_screen_input_timer = 64;
   GameMode00_LoadNintendoPresents_0093CA();
 }
@@ -1088,8 +1311,7 @@ void GameMode00_LoadNintendoPresents_0093CA() {  // 0093ca
   mirror_screen_display_register = 15;
   misc_mosaic_direction = 1;
   misc_sprite_palette_setting = 0;
-  BufferPalettesRoutines_Levels();
-  palettes_background_color = 0;
+  UBER_CALL_SITE(0x93D7, { BufferPalettesRoutines_Levels(); palettes_background_color = 0; });  // a hack's own colours
   UpdateEntirePalette();
   misc_blinking_cursor_pos = 0;
   GameMode00_LoadNintendoPresents_0093EA(0x10, 4);
@@ -1111,7 +1333,11 @@ void SetVisibleLayers(uint8 a, uint8 k, uint8 j) {  // 0093fd
 }
 
 void GameMode01_ShowNintendoPresents() {  // 00940f
+#ifdef SMW_LM_NEWER  // a hack's `LDA $1DF5` for the DEC (lm_newer_ow.c, chunk "GTAB")
+  if (LmNewer_PresentsWaits() ? !timer_title_screen_input_timer : !--timer_title_screen_input_timer) {
+#else
   if (!--timer_title_screen_input_timer) {
+#endif
     GraphicsDecompressionRoutines_DecompressGFX32And33();
     ++misc_game_mode;
   }
@@ -1125,6 +1351,11 @@ void GameMode06_CircleEffect() {  // 00941b
     GameMode07_TitleScreenDemo_InitializeFileSelect();
   } else if (!--timer_title_screen_input_timer) {
     ++timer_title_screen_input_timer;
+#ifdef SMW_LM_NEWER  // a hack's `JMP $9417` at $00:9436 (lm_newer_ow.c, chunk "GTAB")
+    if (LmNewer_TitleCircleSkipped())
+      ++misc_game_mode;
+    else
+#endif
     if ((uint8)(timer_hdmawindow_scaling_factor + 4) < 0xF0)
       GameMode06_CircleEffect_009440(timer_hdmawindow_scaling_factor + 4);
     else
@@ -1166,7 +1397,7 @@ void GameMode19_Cutscene() {  // 009468
     ++misc_level_tileset_setting;
     ++graphics_level_sprite_graphics_setting;
   } else {
-    io_music_ch1 = 21;
+    io_music_ch1 = AMK_SONG(0x94B3, 21);
     graphics_stripe_image_to_upload = kGameMode19_Cutscene_BGToUse[misc_currently_active_boss_end_cutscene - 1];
     LoadStripeImage();
     graphics_stripe_image_to_upload = -49;
@@ -1191,6 +1422,10 @@ void GameMode19_Cutscene() {  // 009468
 
 void GameMode19_Cutscene_GameMode1BEntry() {  // 0094fd
   ResetSpritesFunc(0);
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON)
+    Rando_WaterCutscene();  // $00:9501 JSR $B091: no water/slippery in cutscenes
+#endif
   if (misc_currently_active_boss_end_cutscene == 8) {
     GameMode1B_EndingCinema_Bank0C();
   } else {
@@ -1315,10 +1550,16 @@ void GameMode29_DoNothingOnTheEndScreen() {  // 00968d
   ;
 }
 
+#ifdef SMW_LM_NEWER  // a hack's own tile test at $0096A1 (lm_newer_ow.c, chunk "GTAB")
+#define LOADING_LETTERS_TILE(tile) LmNewer_LoadingLettersTile(tile)
+#else
+#define LOADING_LETTERS_TILE(tile) ((tile) != 86)
+#endif
+
 void GameMode10_BufferLevelLoadMessage() {  // 00968e
   ClearLayer3Tilemap();
   if (flag_active_bonus_game || !(misc_intro_level_flag | (uint8)(flag_show_player_start | counter_sublevels_entered)) &&
-                                    (uint8)ow_tile_player_is_standing_on != 86) {
+                                    LOADING_LETTERS_TILE((uint8)ow_tile_player_is_standing_on)) {
     DrawLoadingLetters();
 #ifdef SMW_LOAD_MESSAGE_HOOK
     // On a SNES the level then loads for ~40 frames with this message on screen; the C
@@ -1331,12 +1572,18 @@ void GameMode10_BufferLevelLoadMessage() {  // 00968e
 
 void GameMode11_LoadSublevel_GameMode03Entry() {  // 0096ae
   InitializeFirst8KBOfRAM();
+#ifdef SMW_UBERASM
+  Uber_Site(0x96B4, 0);  // a hack's code at $0096B4 (its RAM set up: dragon coin tables)
+#endif
   for (int8 i = 7; i >= 0; --i)
     misc_currently_loaded_sprite_graphics_files[(uint8)i] = -1;
-  if (!misc_intro_level_flag) {
+  if (!misc_intro_level_flag && !AMK_TOOL_HOOK(0x96C3, 0, 0)) {  // a music tool's: its bank and song
     HandleSPCUploads_UploadOverworldMusicBank();
-    io_music_ch1 = 1;
+    io_music_ch1 = AMK_SONG(0x96C7, 1);
   }
+#ifdef SMW_UBERASM
+  Uber_Site(0x96CB, 0);  // a hack's code at $0096CB (the Retry System's checkpoint table)
+#endif
   GameMode11_LoadSublevel_0096CF(0, 0xEB);
 }
 
@@ -1348,6 +1595,14 @@ void GameMode11_LoadSublevel_0096CF(uint8 j, uint8 a) {  // 0096cf
 
 void GameMode11_LoadSublevel_0096D5() {  // 0096d5
   DamagePlayer_DisableButtons();
+#ifdef SMW_UBERASM
+  // A hack's code at $0096E0 (a level-name card, smw_uberasm.c): $0093F7, the routine's
+  // end (its screen this frame, the mode stays); $0096E9, it made the game's test and load.
+  uint32 card = counter_sublevels_entered ? 0 : Uber_Site(0x96E0, 0);
+  if (card == 0x93F7)
+    return;
+  if (!card)
+#endif
   if (!counter_sublevels_entered && flag_show_player_start)
     LoadOverworldLayer1AndEvents();
   flag_disable_layer3_scroll = 0;
@@ -1357,7 +1612,8 @@ void GameMode11_LoadSublevel_0096D5() {  // 0096d5
     return;
   for (uint8 i = 7; (i & 0x80) == 0; --i)
     LOBYTE(get_PointU16(misc_layer1_pos, i)->x) = *((uint8 *)&mirror_current_layer1_xpos + i);
-  HandleSPCUploads_008134();
+  if (!AMK_TOOL_NOP(0x9702))  // a music tool uploads at $009740 instead
+    HandleSPCUploads_008134();
   InitializeLevelRAM();
   bool skip_it = false;
   if (g_lunar_magic)
@@ -1367,13 +1623,28 @@ void GameMode11_LoadSublevel_0096D5() {  // 0096d5
   if (!skip_it)
     GameMode11_LoadSublevel_00A796();
   ++flag_scroll_up_to_player;
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON && g_rando_level.layer2_reset) {  // $00:BA4D
+    misc_second_level_layer_xpos = 0;
+    misc_second_level_layer_ypos = 0;
+    flag_layer1_vert_scroll_level_setting = 0;
+  }
+#endif
   HandleStandardLevelCameraScroll();
   LoadSublevel();
+  if (AMK_TOOL_HOOK(0x971A, 0, 0))  // a music tool's version of the rest ($00971A)
+    goto LABEL_14;
   if (misc_intro_level_flag) {
     if (misc_intro_level_flag != 0xE9)
       goto LABEL_14;
     misc_music_register_backup = 19;
   }
+#ifdef SMW_AMK
+  if (g_amk_addmusick) {  // AMK's version of the rest (song numbers above $40)
+    Amk_SublevelMusic();
+    goto LABEL_14;
+  }
+#endif
   uint8 v1 = misc_music_register_backup;
   if (misc_music_register_backup < 0x40) {
     if (misc_nmito_use_flag == 0xC1)
@@ -1384,6 +1655,7 @@ void GameMode11_LoadSublevel_0096D5() {  // 0096d5
 LABEL_14:
   mirror_screen_display_register = 0;
   misc_mosaic_direction = 0;
+  (void)AMK_TOOL_HOOK(0x9740, 0, 0);  // a music tool's: the level's song and its upload
   ++misc_game_mode;
 }
 
@@ -1422,9 +1694,19 @@ void GameMode17_ShowDeathMessage() {  // 009759
   uint16 r0w = v0 + 0xa0;
   uint8 v2 = misc_death_message_to_display;
   uint8 v3 = 72;
+#ifdef SMW_LM_NEWER  // a hack's own start of the second word ($00:97A1 LDA #$78; lm_newer_ow.c,
+  // chunk "GTAB"; the Bulgarian and Spanish translations: #$80)
+  static const uint8 kSecondWordX[2] = { 0xa9, 0x78 };
+  const uint8 *second_word_op = LmGameTable(0x0097A1, kSecondWordX, 2);
+  uint8 second_word_x = second_word_op[0] == 0xa9 ? second_word_op[1] : 0x78;
+#endif
   do {
     if (v3 == 40)
+#ifdef SMW_LM_NEWER
+      r0w = second_word_x - timer_display_death_message_animation;
+#else
       r0w = 120 - timer_display_death_message_animation;
+#endif
     DrawLoadingLetters_Draw(v2++, v3, r0w);
     r0w -= 8;
     v3 -= 8;
@@ -1484,7 +1766,7 @@ LABEL_9:
   mirror_bg1_and2_window_mask_settings = 2;
   mirror_object_and_color_window_settings = 50;
   mirror_color_math_initial_settings = 32;
-  InitializeStatusBarTilemap();
+  UBER_CALL_SITE(0x985A, InitializeStatusBarTilemap());
   ManipulateMode7Image();
   GameMode12_PrepareLevel_009860();
 }
@@ -1493,6 +1775,9 @@ void GameMode12_PrepareLevel_009860() {  // 009860
   PlayerDraw();
   UpdateCurrentPlayerPositionRAM();
   GameMode14_InLevel_HandlePlayerState();
+#ifdef SMW_LM_NEWER  // a hack's NOPs for the STZ $7D at $00:986A (lm_newer_ow.c, chunk "GTAB")
+  if (!LmNewer_KeepYSpeedIntoLevel())
+#endif
   player_yspeed = 0;
   ProcessNormalSprites();
   ResetSpritesFunc(0);
@@ -1656,13 +1941,30 @@ void GameMode04_PrepareTitleScreen() {  // 009a8b
   LoadStripeImage();
   BufferPalettesRoutines_TitleScreen();
   UpdateEntirePalette();
+#ifdef SMW_UBERASM
+  if (!HACK_SITE(0x9AA4, &(HackRegs){ 0 }))  // a hack's code at JSL $04F675 (its player graphics, then that)
+#endif
   LoadOverworldSprites();
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON && g_rando_ow.title_oam)
+    ResetSpritesFunc(0);  // $00:9AA4 JSL $04FFB1: JML $7F8000 after the sprites
+#endif
   misc_nmito_use_flag = 1;
+#ifdef SMW_LM_NEWER  // a hack's own window values or a JMP over them ($00:9AAD, lm_newer_ow.c, "GTAB")
+  if (!LmNewer_TitleWindowSkipped()) {
+    mirror_bg1_and2_window_mask_settings = LmNewer_TitleWindow(0, 51);
+    mirror_bg3_and4_window_mask_settings = LmNewer_TitleWindow(1, 0);
+    mirror_object_and_color_window_settings = LmNewer_TitleWindow(2, 35);
+    mirror_color_math_initial_settings = LmNewer_TitleWindow(3, 18);
+    GameMode06_CircleEffect_009443();
+  }
+#else
   mirror_bg1_and2_window_mask_settings = 51;
   mirror_bg3_and4_window_mask_settings = 0;
   mirror_object_and_color_window_settings = 35;
   mirror_color_math_initial_settings = 18;
   GameMode06_CircleEffect_009443();
+#endif
   timer_title_screen_input_timer = 16;
 }
 
@@ -1671,7 +1973,7 @@ uint8 HandleMenuCursor_Main_ReturnsTwice(uint8 j) {  // 009ad0
   HandleMenuCursor_009E82(j);
   uint8 result = misc_blinking_cursor_pos;
   if ((io_controller_press1 & 0x90) != 0 || (io_controller_press2 & 0x80) != 0) {
-    io_sound_ch3 = 1;
+    AMK_SFX(0x9AE3, io_sound_ch3, 1);
     misc_blinking_cursor_pos = 0;
     return result;
   } else {
@@ -1695,13 +1997,14 @@ void GameMode09_EraseFile() {  // 009b1a
   uint8 v0;
   uint16 v3;
 
-  FileSelectColorMath(g_lunar_magic ? palettes_background_color : 0x39C9, 0x60);
+  FileSelectColorMath(LM_MENU_COLOR(0x39C9), 0x60);
   if (((io_controller_press2 | io_controller_press1) & 0x40) != 0) {
     Gamemode_9_A_Common();
   } else {
     if ((v0 = HandleMenuCursor_Main_ReturnsTwice(8)) == 0xff)
       return;
     if (v0 == 3) {
+      UBER_ERASE_FILES();  // a hack's own save code (SMW_UBERASM)
       for (uint8 i = 2; (i & 0x80) == 0; --i) {
         int8 v2 = misc_which_file_to_erase & 1;
         misc_which_file_to_erase >>= 1;
@@ -1786,6 +2089,7 @@ void SaveGame() {  // 009bc9
     if (k >= 0x1ad)
       break;
   }
+  UBER_SAVE_GAME();  // a hack's own save code (SMW_UBERASM)
   RtlWriteSram();
 }
 
@@ -1794,6 +2098,16 @@ void CloseOwPrompt() {  // 009c13
   ++flag_message_window_size_change_direction;
   GameMode08_FileSelect_SetStripeImage(0x1B);
 }
+
+#ifdef SMW_LM_NEWER
+static uint8 TitleDemoByte(int i) {  // the demo's table at $009C1F, i from -2 to 256
+#ifdef SMW_GLITCH_FIDELITY  // the hack's ROM (these hacks cleared the table)
+  return SmwRomByte(0x9C1F + i);
+#else
+  return (unsigned)i < 70 ? kGameMode07_TitleScreenDemo_ItrCntrlrSqnc[i] : 0;
+#endif
+}
+#endif
 
 void GameMode07_TitleScreenDemo() {  // 009c64
   CheckWhichControllersArePluggedIn();
@@ -1810,6 +2124,31 @@ void GameMode07_TitleScreenDemo() {  // 009c64
       return;
     }
 
+#ifdef SMW_LM_NEWER  // a hack's `NOP : LDA #imm` at $00:9C82 (lm_newer_ow.c, chunk "GPAT"):
+    uint8 demo_input;  // that input every frame, and the demo never ends
+    if (LmGamePatch(&demo_input) & kLmGamePatch_TitleDemoInput) {
+      // The game's timer and index before it still run ($009C6F-$009C7F; X is 8-bit, so the
+      // index wraps at 256, and past the table the ROM's next bytes are read), and the press
+      // is the input & $9F where it equals the table's byte at X - 2 ($009C93: CMP $9C1D,x).
+      int x = misc_title_screen_movement_data_index;
+      if (!--timer_title_screen_input_timer) {
+        timer_title_screen_input_timer = TitleDemoByte(x + 1);
+        misc_title_screen_movement_data_index = x = (uint8)(x + 2);
+      }
+      uint8 v1 = demo_input & 0xDF;
+      io_controller_hold1 = v1;
+      if (v1 == TitleDemoByte(x - 2))
+        v1 &= 0x9F;
+      io_controller_press1 = v1;
+      GameMode14_InLevel();
+      return;
+    }
+#endif
+#ifdef SMW_RANDOMIZER
+    // The no-Yoshi option edits the demo's input (fixDemo): the ROM's.
+    const uint8 *demo = g_rando ? Rando_DemoInput() : kGameMode07_TitleScreenDemo_ItrCntrlrSqnc;
+#define kGameMode07_TitleScreenDemo_ItrCntrlrSqnc demo
+#endif
     uint8 v0 = misc_title_screen_movement_data_index;
     if (!--timer_title_screen_input_timer) {
       timer_title_screen_input_timer = kGameMode07_TitleScreenDemo_ItrCntrlrSqnc[misc_title_screen_movement_data_index + 1];
@@ -1827,6 +2166,9 @@ void GameMode07_TitleScreenDemo() {  // 009c64
       io_controller_press1 = v1;
       GameMode14_InLevel();
     }
+#ifdef SMW_RANDOMIZER
+#undef kGameMode07_TitleScreenDemo_ItrCntrlrSqnc
+#endif
   }
 }
 
@@ -1848,7 +2190,13 @@ void GameMode07_TitleScreenDemo_InitializeFileSelect() {  // 009c9f
 }
 
 void GameMode07_TitleScreenDemo_InitializeSaveData() {  // 009cb0
+#ifdef SMW_LM_NEWER  // a hack's own intro level ($00:9CB0 LDA #$E9; lm_newer_ow.c, "GTAB")
+  static const uint8 kIntroLevel[2] = { 0xa9, 0xe9 };
+  const uint8 *intro_op = LmGameTable(0x009CB0, kIntroLevel, 2);
+  misc_intro_level_flag = intro_op[0] == 0xa9 ? intro_op[1] : 0xe9;
+#else
   misc_intro_level_flag = -23;
+#endif
   InitializeSaveData();
   BufferFileSelectText();
   ++misc_game_mode;
@@ -1864,7 +2212,7 @@ uint8 GameMode07_TitleScreenDemo_009CBE() {  // 009cbe
 void GameMode08_FileSelect() {  // 009cd1
   uint8 v0;
 
-  FileSelectColorMath(g_lunar_magic ? palettes_background_color : 0x7393, 0x20);
+  FileSelectColorMath(LM_MENU_COLOR(0x7393), 0x20);
   CheckWhichControllersArePluggedIn();
   if ((v0 = HandleMenuCursor_Main_ReturnsTwice(2)) == 0xff)
     return;
@@ -1875,6 +2223,7 @@ void GameMode08_FileSelect() {  // 009cd1
     BufferFileSelectText_Entry3(0, 0);
   } else {
     misc_current_save_file = v0;
+    UBER_LOAD_FILE(v0);  // a hack's own save code (SMW_UBERASM)
     PairU16 v1 = BufferFileSelectText_009DB5(v0);
     uint16 first = v1.first;
     uint16 second = v1.second;
@@ -1892,8 +2241,24 @@ void GameMode08_FileSelect() {  // 009cd1
 
       RtlWriteSram();
     }
+#ifdef SMW_UBERASM
+    // A hack's code at $009D24 (LDY #$12 : INC $0100): "skip player select" patches go on with
+    // a 1-player game there and end the game mode part (smw_uberasm.c: the main loop's end),
+    // without the player select's text.
+    uint32 uber_back = Uber_CallSite(0x9D24) ? Uber_SiteReturn() : 0;
+    if (uber_back == 0x8075) {
+#ifdef SMW_LUIGI
+      SmwLuigi_MarioOnly();
+#endif
+      return;
+    }
+    if (!uber_back)
+#endif
     ++misc_game_mode;
 #ifdef SMW_LUIGI
+    if (UBER_NO_PLAYER_SELECT())  // a hack without the player select: its text, one frame
+      GameMode08_FileSelect_SetStripeImage(0x12);
+    else
     SmwLuigi_ShowPlayerSelect();  // MARIO GAME / LUIGI GAME / 2 PLAYER GAME
 #else
     GameMode08_FileSelect_SetStripeImage(0x12);
@@ -1990,6 +2355,18 @@ PairU16 BufferFileSelectText_009DB5(uint8 k) {  // 009db5
 
 void GameMode0A_PlayerSelect() {  // 009dfa
   uint8 t;
+#ifdef SMW_UBERASM
+  if (Uber_NoPlayerSelect()) {  // a hack's patch there: a 1-player game at once, no menu
+#ifdef SMW_LUIGI
+    SmwLuigi_MarioOnly();
+#endif
+    flag_two_player_game = 0;
+    LoadSaveBufferData();
+    LoadOverworldLayer2AndEventsTilemaps();
+    GameMode0A_PlayerSelect_Entry2();
+    return;
+  }
+#endif
   if (((io_controller_press2 | io_controller_press1) & 0x40) != 0) {
     --misc_game_mode;
     Gamemode_9_A_Common();
@@ -2009,28 +2386,51 @@ void GameMode0A_PlayerSelect() {  // 009dfa
 }
 
 void GameMode0A_PlayerSelect_Entry2() {  // 009e17
-  io_music_ch1 = 0x80;
+  if (AMK_KEEP(0x9E17, 0xA9))  // AMK branches over the fade (game over)
+    io_music_ch1 = 0x80;
   players_lives[1] = -1;
   uint8 v0 = flag_two_player_game;
+#ifdef SMW_LM_NEWER  // a hack's own number at $00:9E25 (lm_newer_ow.c, chunk "GTAB")
+  static const uint8 kNewGameLives[2] = { 0xa9, 4 };  // LDA #$04
+  const uint8 *lives_op = LmGameTable(0x009E24, kNewGameLives, 2);
+  uint8 lives = lives_op[0] == 0xa9 ? lives_op[1] : 4;
+#else
+  uint8 lives = 4;
+#endif
   do
-    players_lives[v0--] = 4;
+    players_lives[v0--] = lives;
   while ((v0 & 0x80) == 0);
-  player_current_life_count = 4;
-  player_current_coin_count = 0;
-  yoshi_carry_over_levels_flag = 0;
-  player_current_power_up = 0;
-  flag_show_continue_and_end = 0;
-  *(uint16 *)players_coins = 0;
-  *(uint16 *)players_power_up = 0;
-  *(uint16 *)players_has_yoshi = 0;
-  *(uint16 *)&player_current_item_box = 0;
-  *(uint16 *)&player_mario_bonus_stars = 0;
-  *(uint16 *)&player_mario_score_lo = 0;
-  *(uint16 *)&player_luigi_score_lo = 0;
-  player_mario_score_hi = 0;
-  player_luigi_score_hi = 0;
+  player_current_life_count = lives;
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON) {  // $00:9E25: 98 with the infinite lives cheat
+    for (int i = flag_two_player_game; i >= 0; i--)
+      players_lives[i] = g_rando_level.start_lives;
+    player_current_life_count = g_rando_level.start_lives;
+  }
+#endif
+#ifdef SMW_UBERASM  // a hack's version of $009E2C-$009E5B (its health, data it keeps)
+  if (!Uber_CallSiteV(0x9E2C, player_current_life_count))
+#endif
+  {
+    player_current_coin_count = 0;
+    yoshi_carry_over_levels_flag = 0;
+    player_current_power_up = 0;
+    flag_show_continue_and_end = 0;
+    *(uint16 *)players_coins = 0;
+    *(uint16 *)players_power_up = 0;
+    *(uint16 *)players_has_yoshi = 0;
+    *(uint16 *)&player_current_item_box = 0;
+    *(uint16 *)&player_mario_bonus_stars = 0;
+    *(uint16 *)&player_mario_score_lo = 0;
+    *(uint16 *)&player_luigi_score_lo = 0;
+    player_mario_score_hi = 0;
+    player_luigi_score_hi = 0;
+  }
   misc_exit_level_action = 0;
   player_current_character = 0;
+#ifdef SMW_UBERASM
+  Uber_Site(0x9E5C, 0);  // a hack's code at $009E5C (the file's own data from its SRAM)
+#endif
   GameMode0A_PlayerSelect_009E62();
 }
 
@@ -2078,16 +2478,29 @@ void HandleMenuCursor_009ED4(uint8 k) {  // 009ed4
 }
 
 void InitializeSaveData() {  // 009f06
+#ifdef SMW_UBERASM  // the hack's version fills other RAM (SRAM Plus: $1EA2); the buffer stays
+  uint8 *own = Uber_InitSaveDataTo(), keep[141];
+  if (own)
+    memcpy(keep, ow_save_buffer, 141);
+#endif
   memset(ow_save_buffer, 0, 141);
   for (uint8 i = 7; (i & 0x80) == 0; --i)
     ow_save_buffer[LOBYTE(kInitializeSaveData_InitialLevelFlags[i])] = HIBYTE(kInitializeSaveData_InitialLevelFlags[i]);
   LmHook_InitializeSaveData();
   for (uint8 j = 21; (j & 0x80) == 0; --j)
     ow_save_buffer[j + 111] = kInitializeSaveData_InitialOWPlayerPos[j];
+#ifdef SMW_UBERASM
+  if (own)
+    memcpy(own, ow_save_buffer, 141), memcpy(ow_save_buffer, keep, 141);
+#endif
 }
 
 void SetKeepGameModeActiveTimer_OneFrame() {  // 009f29
+#ifdef SMW_LM_NEWER  // a hack's own `LDA #imm` (lm_newer_ow.c, chunk "GTAB")
+  SetKeepGameModeActiveTimer_VariableFrames(LmNewer_FadeTimer());
+#else
   SetKeepGameModeActiveTimer_VariableFrames(1);
+#endif
 }
 
 void SetKeepGameModeActiveTimer_VariableFrames(uint8 a) {  // 009f2b
@@ -2117,11 +2530,25 @@ void GameModeXX_FadeInOrOut_GMMosaic() {  // 009f5b
 }
 
 void GameModeXX_FadeInOrOut_009F66() {  // 009f66
+#ifdef SMW_LM_NEWER  // a hack's RTS here (lm_newer_ow.c, chunk "GPAT"), or its own layers
+  if (LmGamePatch(NULL) & kLmGamePatch_NoFadeMosaic)
+    return;
+  static const uint8 kFadeMosaicOp[2] = { 0xa9, 0x03 };  // LDA #$03 (chunk "GTAB")
+  const uint8 *op = LmGameTable(0x009F66, kFadeMosaicOp, 2);
+  if (op[0] == 0x80 && op[1] == 0x06)
+    return;  // BRA to the RTS
+  RtlPpuWrite(MOSAIC, mirror_mosaic_size_and_bgenable | (op[0] == 0xa9 ? op[1] : 3));
+#else
   RtlPpuWrite(MOSAIC, mirror_mosaic_size_and_bgenable | 3);
+#endif
 }
 
 void GameModeXX_FadeInOrOut() {  // 009f6f
+#ifdef SMW_LM_NEWER  // a hack's NOPs for the BPL at $00:9F72 (lm_newer_ow.c, chunk "GTAB")
+  if ((--timer_keep_game_mode_active & 0x80) != 0 || LmNewer_FadeNoWait()) {
+#else
   if ((--timer_keep_game_mode_active & 0x80) != 0) {
+#endif
     SetKeepGameModeActiveTimer_OneFrame();
     GameModeXX_FadeInOrOut_009F77();
   }
@@ -2142,6 +2569,11 @@ const uint8 *GetLayer3ImagePtr(int i) {
   return kLayer3ImagePtrs(i).ptr;
 }
 
+#ifdef SMW_LM_NEWER  // a hack's own `LDA #imm` for layer 3's Y (lm_newer_ow.c, chunk "GTAB")
+#define LAYER3_Y(i, v) LmNewer_Layer3Y(i, v)
+#else
+#define LAYER3_Y(i, v) (v)
+#endif
 void InitializeLevelLayer3() {  // 009fb8
   uint8 v4;
   uint8 r0 = 3 * misc_level_tileset_setting;
@@ -2151,7 +2583,7 @@ void InitializeLevelLayer3() {  // 009fb8
     if (v1 >= 0) {
       flag_layer3_tide_level = kInitializeLevelLayer3_DATA_009F88[v0];
       InitializeLevelLayer3_GenerateInteractiveTideWater();
-      mirror_layer3_ypos = (flag_layer3_tide_level & ~1) ? 64 : 112;
+      mirror_layer3_ypos = (flag_layer3_tide_level & ~1) ? LAYER3_Y(1, 64) : LAYER3_Y(0, 112);
       ScrollSecondInteractiveLayer();
       goto LABEL_15;
     }
@@ -2161,7 +2593,7 @@ void InitializeLevelLayer3() {  // 009fb8
         if (misc_level_tileset_setting != 1 && misc_level_tileset_setting != 3)
           goto LABEL_16;
         mirror_layer3_xpos = mirror_current_layer1_xpos >> 1;
-        v4 = -64;
+        v4 = LAYER3_Y(2, -64);
         goto LABEL_14;
       }
       for (uint8 i = 7; (i & 0x80) == 0; --i)
@@ -2169,14 +2601,19 @@ void InitializeLevelLayer3() {  // 009fb8
     }
   }
   ++flag_disable_layer3_scroll;
-  v4 = -48;
+  v4 = LAYER3_Y(3, -48);
 LABEL_14:
   mirror_layer3_ypos = v4;
 LABEL_15:
   mirror_color_math_select_and_enable &= ~4;
-LABEL_16:
-  if (misc_level_layer3_settings) {
-    uint8 v6 = r0 + misc_level_layer3_settings - 1;
+LABEL_16:;
+#ifdef SMW_LM_NEWER  // Lunar Magic's layer 3 settings ($00:A01F, lm_newer_ow.c)
+  uint8 l3s = LmNewer_Layer3Settings(misc_level_layer3_settings);
+#else
+  uint8 l3s = misc_level_layer3_settings;
+#endif
+  if (l3s) {
+    uint8 v6 = r0 + l3s - 1;
     LoadStripeImage_UploadToVRAM(GetLayer3ImagePtr(v6));
   }
 }
@@ -2204,16 +2641,20 @@ void GameMode0C_LoadOverworld() {  // 00a087
   ClearOverworldAndCutsceneRAM();
   if (misc_intro_level_flag) {
     timer_title_screen_input_timer = -80;
-    if (!HAS_LM_FEATURE(kLmFeature_DontResetOwPlayersMap))
+    // (UBER_ROM_BYTE: the hack's bytes there, with its own fade routines (smw_uberasm.c): the
+    // fade's start ($00A0A3 LDA #$20, or BRA over the STA $0DB0), STZ $1F11 NOPed.)
+    if (!HAS_LM_FEATURE(kLmFeature_DontResetOwPlayersMap) && UBER_ROM_BYTE(0xA0A0, 0x9C) == 0x9C)
       ow_players_map[0] = 0;
-    mirror_mosaic_size_and_bgenable = -16;
+    if (UBER_ROM_BYTE(0xA0A3, 0xA9) == 0xA9)
+      mirror_mosaic_size_and_bgenable = UBER_ROM_BYTE(0xA0A4, 0xF0);
     misc_game_mode = 16;
     return;
   }
   ClearLayer3Tilemap();
   HandleSPCUploads_UploadOverworldMusicBank();
   SetStandardPPUSettings();
-  misc_music_register_backup = 0;
+  if (!AMK_TOOL_HOOK(0xA0B9, 0, 0))  // a music tool's: the submap's sample bank, then this STZ
+    misc_music_register_backup = 0;
   uint8 v0 = player_current_character;
   if ((player_current_life_count & 0x80) != 0)
     ++pointer_display_overworld_prompt;
@@ -2225,6 +2666,9 @@ void GameMode0C_LoadOverworld() {  // 00a087
     v1 = yoshi_current_yoshi_color;
   players_has_yoshi[v0] = v1;
   players_item_box[v0] = player_current_item_box;
+#ifdef SMW_UBERASM
+  HACK_SITE(0xA0E6, &(HackRegs){ .a = player_current_item_box, .x = v0 });  // a hack's code at LDA #$03 : STA $44 (its health)
+#endif
   mirror_color_math_initial_settings = 3;
   uint8 v2 = 48;
   uint8 v3 = 21;
@@ -2247,9 +2691,17 @@ void GameMode0C_LoadOverworld() {  // 00a087
   RtlPpuWrite(TSW, 2);
   LoadOverworldLayer1AndEvents();
   int v4 = (uint8)(2 * ow_players_map[player_current_character]) >> 1;
+#ifdef SMW_LM_NEWER  // a hack's own positions (lm_newer_ow.c, chunk "GTAB")
+  mirror_current_layer1_xpos = LmGameTableWord(0x00A06B, kGameMode0C_LoadOverworld_DATA_00A06B, 7, v4);
+#else
   mirror_current_layer1_xpos = kGameMode0C_LoadOverworld_DATA_00A06B[v4];
+#endif
   mirror_current_layer2_xpos = mirror_current_layer1_xpos;
+#ifdef SMW_LM_NEWER
+  mirror_current_layer1_ypos = LmGameTableWord(0x00A079, kGameMode0C_LoadOverworld_DATA_00A079, 7, v4);
+#else
   mirror_current_layer1_ypos = kGameMode0C_LoadOverworld_DATA_00A079[v4];
+#endif
   mirror_current_layer2_ypos = mirror_current_layer1_ypos;
   if (g_lunar_magic)
     LmHook_GameMode0C_LoadOverworld(v4);
@@ -2257,11 +2709,17 @@ void GameMode0C_LoadOverworld() {  // 00a087
   LmHook_OwGraphicsDecompress();
   BufferPalettesRoutines_Overworld();
   UpdateEntirePalette();
+#ifdef SMW_LM_NEWER  // Lunar Magic's $00:A153: no border over an ExGFX layer 3 tilemap
+  if (!LmNewer_SkipOwBorder())
+#endif
+  {
   graphics_stripe_image_to_upload = 6;
   LoadStripeImage();
+  }
   LoadOverworldLifeCounter();
   LoadStripeImage();
   GameMode0C_LoadOverworld_048D91();
+  (void)AMK_TOOL_HOOK(0xA161, 0, 0);  // a music tool's: the bank of the overworld's song
   InitializeOverworldTilemaps();
   mirror_oamaddress_lo = 0xf0;
   CompressOamEntExt();
@@ -2273,11 +2731,19 @@ void GameMode0C_LoadOverworld() {  // 00a087
     misc_hdmawindow_effect_table[i] = 0;
     misc_hdmawindow_effect_table[i + 1] = -1;
   }
+#ifdef SMW_UBERASM
+  // A hack's UberASM overworld init ($00A18F), which calls $0092A0 itself first.
+  if (!Uber_Run(kUber_OwInit) || !Uber_Called(0x92A0))
+#endif
   SetupHDMAWindowingEffects_0092A0();
   ++misc_game_mode;
 }
 
 void LoadSaveBufferData() {  // 00a195
+#ifdef SMW_UBERASM
+  if (Uber_OwnSaveBuffer())  // SRAM Plus: the hack's file load put the file at $1EA2 itself
+    return;
+#endif
   for (uint16 i = 140; (i & 0x8000) == 0; --i)
     ow_level_tile_settings[i] = ow_save_buffer[i];
 }
@@ -2292,14 +2758,21 @@ void ClearOverworldAndCutsceneRAM() {  // 00a1a6
 void GameMode0E_ShowOverworld() {  // 00a1be
   CheckWhichControllersArePluggedIn();
   ++counter_local_frames;
+#ifdef SMW_UBERASM
+  // A hack's UberASM overworld code ($00A1C3) clears OAM itself first ($7F8000).
+  if (!Uber_Run(kUber_OwMain) || !Uber_Called(0x7F8000))
+#endif
   ResetSpritesFunc(0);
+#ifdef SMW_UBERASM
+  if (!Uber_Called(0x48241))  // UberASM 2 calls it itself, between its main and end code
+#endif
   GameMode0E_ShowOverworld_Bank04();
   CompressOamEntExt();
 }
 
 void GameMode14_InLevel() {  // 00a1da
   if (misc_display_message) {
-    DisplayMessage();
+    UBER_CALL_SITE(0xA1DF, DisplayMessage());  // a hack's message box code ($00A1DF: the Retry System's prompt)
   } else {
     uint8 v0 = flag_active_bonus_game;
     if (flag_active_bonus_game) {
@@ -2328,16 +2801,47 @@ void GameMode14_InLevel() {  // 00a1da
       flag_pause ^= 1;
       if (flag_pause)
         v1 = 17;
+#ifdef SMW_AMK
+      if (g_amk_addmusick)
+        Amk_Pause(flag_pause);
+      else
+#endif
       io_sound_ch1 = v1;
     }
+#ifdef SMW_UBERASM
+    Uber_Run(kUber_LevelMain);  // a hack's UberASM level code ($00A242)
+#endif
     if (flag_pause) {
-      if ((io_controller_hold1 & 0x20) != 0 && (ow_level_tile_settings[ow_level_number_lo] & 0x80) && (int8)misc_exit_level_action <= 0) {
+#ifdef SMW_RANDOMIZER
+      if (RANDO_ON && g_rando_ow.dev_exit) {  // devmode: select exits any level, B: secret
+        if ((io_controller_hold1 & 0x20) != 0 && (int8)misc_exit_level_action <= 0) {
+          misc_exit_level_action = flag_got_midpoint = (io_controller_hold1 & 0x80) ? 2 : 1;
+          ++counter_enemy_rollcall_screen;
+          misc_game_mode = 11;
+        }
+      } else
+#endif
+      if ((io_controller_hold1 & 0x20) != 0 && UBER_PAUSE_EXIT(ow_level_tile_settings[ow_level_number_lo] & 0x80) && (int8)misc_exit_level_action <= 0) {
         misc_exit_level_action = 0x80;
         ++counter_enemy_rollcall_screen;
         misc_game_mode = 11;
+#ifdef SMW_AMK
+        Amk_LevelExitedWithSelect();
+#endif
       }
     } else {
+#ifdef SMW_UBERASM
+      // A hack's code at $00A28A (the Retry System's prompt and restart): where it jumps
+      // back to ($00A28F: mode 7, $00A295) picks the branch, as its own LDA $0D9B did.
+      uint32 back = Uber_CallSite(0xA28A) ? Uber_SiteReturn() : 0;
+      if (back ? back != 0xA28F : (misc_nmito_use_flag & 0x80) == 0) {
+#else
       if ((misc_nmito_use_flag & 0x80) == 0) {
+#endif
+#ifdef SMW_UBERASM
+        // UberASM moves this JSL $7F8000 ($00A295) before its level code.
+        if (UBER_KEEP(0xA295, 0x22) || !Uber_Called(0x7F8000))
+#endif
         ResetSpritesFunc(0);
         HandleStandardLevelCameraScroll();
         HandleScrollSpriteAndLayer3Scrolling();
@@ -2349,6 +2853,11 @@ void GameMode14_InLevel() {  // 00a1da
         GameMode14_InLevel_InMode7Level();
       }
       uint16 v2 = mirror_current_layer1_ypos;
+#ifdef SMW_UBERASM
+      // A hack's code at LDA $1C : PHA : LDA $1D : PHA ($00A2A9: VWF dialogues): it pushed them.
+      if (Uber_CallSite(0xA2A9) && Uber_SiteReturn())
+        v2 = Uber_SitePushed();
+#endif
       shaking_layer1_disp_y = 0;
       uint8 v3 = timer_shake_layer1;
       if (timer_shake_layer1) {
@@ -2358,13 +2867,21 @@ void GameMode14_InLevel() {  // 00a1da
         mirror_current_layer1_ypos += shaking_layer1_disp_y;
       }
       SMW_CHEAT_ITEM_BOX_LOCK();
-      UpdateStatusBarCounters();
-      PlayerDraw();
+      UBER_CALL_SITE(0xA2D5, UpdateStatusBarCounters());
+      UBER_CALL_SITE(0xA2D8, PlayerDraw());
       UpdateCurrentPlayerPositionRAM();
       GameMode14_InLevel_00C47E();
-      ProcessNormalSprites();
-      GameMode14_InLevel_Bank02();
+      UBER_CALL_SITE(0xA2E2, ProcessNormalSprites());
+      UBER_CALL_SITE(0xA2E6, GameMode14_InLevel_Bank02());
+#ifdef SMW_UBERASM
+      // A hack's code at $00A2EA (the Retry System's prompt): it pulls layer 1's Y itself.
+      if (!Uber_CallSiteV(0xA2EA, v2) || !Uber_SiteReturn())
+        mirror_current_layer1_ypos = v2;
+      if (Uber_SiteReturn() != 0x8494)  // not already run by the code at $00A2EA
+        Uber_RunA(kUber_LevelEnd, (uint8)mirror_current_layer1_ypos);  // a hack's UberASM 2 level end code ($00A2EE)
+#else
       mirror_current_layer1_ypos = v2;
+#endif
       CompressOamEntExt();
     }
   }
@@ -2391,6 +2908,11 @@ const uint16 *GetPlayerPalette() {
 }
 
 void UploadPlayerGFX() {  // 00a300
+#ifdef SMW_UBERASM
+  if (Uber_PlayerGfx(kUberR_PlayerUpload))  // a hack's own player graphics (smw_uberasm.c)
+    return;
+  Uber_Site(0xA300, 0);  // a hack's code at $00A300 (the Retry System's prompt letters)
+#endif
   if (player_number_of_tiles_to_update) {
     RtlUpdatePalette(GetPlayerPalette(), 0x86, 10);
   }
@@ -2426,8 +2948,18 @@ void UploadLevelExAnimationData() {  // 00a390
       SmwCopyToVram(graphics_tile_anim_vramaddress1, g_ram + graphics_tile_anim_source_address1, 0x80);
     }
   }
-  if (g_lunar_magic)
+  if (g_lunar_magic) {
     LmHook_UploadLevelAnimations();
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    // Lunar Magic's JSL : RTS at $00A390 replaces the routine: its code flashes colour $64
+    // itself (above), not in levels with "no palette flashes" ($7F:C00A bit 7: ysq's bricks).
+    // Not 1.6x's ExAnimation, which leaves the game's routine there.
+#ifdef SMW_LM_OLD
+    if (!(LmOld_Flags() & kLmOld_Exanim16))
+#endif
+      return;
+#endif
+  }
   UploadLevelAnimations_YellowFlash(0x64);
 }
 
@@ -2443,6 +2975,13 @@ void UploadLevelAnimations_RedFlash(uint8 a, uint8 r0) {  // 00a41e
 }
 
 void RestoreSP1AfterMarioStart() {  // 00a436
+#ifdef SMW_LM_OLD  // the game's code at $00:A436 in an old Lunar Magic hack (lm_old.c)
+  if (flag_restoresp1_tiles_after_mario_start && g_lunar_magic && (LmOld_Flags() & kLmOld_Sp1Restore)) {
+    flag_restoresp1_tiles_after_mario_start = 0;
+    LmOld_RestoreSp1Tiles();
+    return;
+  }
+#endif
   if (flag_restoresp1_tiles_after_mario_start && !g_lunar_magic) {
     flag_restoresp1_tiles_after_mario_start = 0;
     SmwCopyToVram(0x64a0, g_ram + 0xbf6, 0xc0);
@@ -2473,6 +3012,10 @@ void UpdatePaletteFromIndexedTable() {  // 00a488
 }
 
 void UploadOverworldExAnimationData() {  // 00a4e3
+#ifdef SMW_LM_OLD
+  if (LmOld_OwExanimUpload())
+    return;  // Lunar Magic's overworld ExAnimation
+#endif
   SmwCopyToVram(0x750, g_ram + 0xaf6, 0x160);
   if (pointer_current_overworld_process != 10) {
     UploadLevelAnimations_YellowFlash(0x6D);
@@ -2492,13 +3035,18 @@ void UploadOverworldLayer1And2Tilemaps(uint8 j) {  // 00a529
 void GameMode12_PrepareLevel() {  // 00a59c
   ClearLayer3Tilemap();
   DamagePlayer_DisableButtons();
-  flag_upload_load_screen_letters_tovram = 0;
-  if (g_lunar_magic)
-    LmHook_SetStandardPPUSettings();
-  else
-    SetStandardPPUSettings();
-  InitializeStatusBarTilemap();
-  InitializeLevelLayer1And2Tilemaps();
+#ifdef SMW_UBERASM  // a hack's code in Lunar Magic's version of $00A5A2 (smw_uberasm.c)
+  if (!Uber_CallSite(0xA5A2))
+#endif
+  {
+    flag_upload_load_screen_letters_tovram = 0;
+    if (LM_TILEMAPS)  // Lunar Magic 1.6x: the game's tilemap layout ($00:A5A2 not hooked)
+      LmHook_SetStandardPPUSettings();
+    else
+      SetStandardPPUSettings();
+  }
+  UBER_CALL_SITE(0xA5A8, InitializeStatusBarTilemap());
+  UBER_CALL_SITE(0xA5AB, InitializeLevelLayer1And2Tilemaps());
   if ((misc_nmito_use_flag & 0x80) == 0) {
     UploadGraphicsFiles();
     BufferPalettesRoutines_Levels();
@@ -2514,7 +3062,7 @@ void GameMode12_PrepareLevel() {  // 00a59c
   }
   UpdateEntirePalette();
   SetKeepGameModeActiveTimer_OneFrame();
-  UpdateStatusBarCounters();
+  UBER_CALL_SITE(0xA5D5, UpdateStatusBarCounters());
   uint8 *v0 = g_ram + 0x905;
   uint8 *v1 = g_ram + 0x703;
   if (HAS_LM_FEATURE(kLmFeature_Copy512colors) && misc_nmito_use_flag != 0x80)
@@ -2522,6 +3070,10 @@ void GameMode12_PrepareLevel() {  // 00a59c
   else
     MemCpy(v0, v1, 0x1F0);
   palettes_copy_of_background_color = palettes_background_color;
+#ifdef SMW_UBERASM
+  // A hack's UberASM level init ($00A5EE), which calls $00919B itself after its code.
+  if (!Uber_Run(kUber_LevelInit) || !Uber_Called(0x919B))
+#endif
   GameMode12_PrepareLevel_00919B();
   CompressOamEntExt();
   ++misc_game_mode;
@@ -2546,7 +3098,8 @@ void InitializeLevelRAM() {  // 00a635
   if ((misc_music_register_backup & 0x80) != 0)
 LABEL_4:
     v0 = misc_music_register_backup & 0x7F;
-  misc_music_register_backup = v0 | 0x40;
+  if (!AMK_TOOL_HOOK(0xA64F, (uint8)v0, 0) && AMK_KEEP(0xA635, 0xAD))  // AMK branches over this
+    misc_music_register_backup = v0 | 0x40;
   timer_blue_pswitch = 0;
   timer_silver_pswitch = 0;
   spr45_directional_coins_despawn_timer = 0;
@@ -2570,6 +3123,9 @@ LABEL_6:
   timer_display_player_kicking_pose = 0;
   timer_display_player_pick_up_pose = 0;
   timer_level_end_fade = 0;
+#ifdef SMW_UBERASM
+  CSpr_LevelInit();  // PIXI's hook at $00A686: the cluster sprite tables cleared (smw_custom_sprites.c)
+#endif
   yoshi_in_pipe = 0;
   if (misc_level_tileset_setting < 0x10 && kInitializeLevelRAM_DATA_00A625[misc_level_tileset_setting] >> 1 &&
       !(flag_disable_no_yoshi_intro | (uint8)(counter_sublevels_entered | flag_show_player_start))) {
@@ -2579,6 +3135,9 @@ LABEL_6:
     } else {
       player_in_air_flag = 0;
       if (g_lunar_magic) {
+#ifdef SMW_LM_OLD
+        if (!LmOld_LevelLoad())  // 1.6x-2.5x's $0E:F560 leaves $13CD, the game's midway screen
+#endif
         lm_var13CD = 0;
         flag_got_midpoint = 0;
         lunar_magic_FE = 0;
@@ -2602,8 +3161,33 @@ void InitializeLevelRAM_00A6C7(uint8 k, uint8 j) {  // 00a6c7
 
 void InitializeLevelRAM_00A6CC(uint8 j) {  // 00a6cc
   uint8 v4;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+  // Lunar Magic's $05:DD00 (JSL here): bits 7 and 6 of $192A, set by its level header and
+  // exit hooks, are the level's slippery and water flags, not entrance actions; upstream
+  // read them as action >= 6 (a pipe exit, water) (issue 20261204-220720).
+  if (HAS_LM_FEATURE(kLmFeature_LoadLevel)) {
+    if (misc_level_header_entrance_settings & 0x80)
+      flag_ice_level = 0x80;
+    if (misc_level_header_entrance_settings & 0x40)
+      flag_underwater_level = 1;
+    misc_level_header_entrance_settings &= 0x3F;
+  }
+#endif
+#ifdef SMW_FIX_UPSTREAM_BUGS
+  uint16 bottom_y;
+  if (LmHook_LevelBottomY(&bottom_y)) {  // Lunar Magic 3.x: 16-bit, against $06
+    if (mirror_current_layer1_ypos != bottom_y)
+      ++flag_enable_vert_scroll;
+  } else
+#endif
   if ((uint8)mirror_current_layer1_ypos != 0xC0)
     ++flag_enable_vert_scroll;
+#ifdef SMW_RANDOMIZER
+  // Randomizer ($00:A6D5 JSR $F9F5): slippery and water from its per-sublevel table,
+  // instead of entrance actions 5 and 7 below.
+  if (g_rando_level_flags)
+    Rando_WaterLevelFlags();
+#endif
   uint8 v1 = misc_level_header_entrance_settings;
   if (!misc_level_header_entrance_settings)
     goto LABEL_8;
@@ -2611,13 +3195,17 @@ void InitializeLevelRAM_00A6CC(uint8 j) {  // 00a6cc
     int8 v2 = 0;
     if (misc_level_header_entrance_settings >= 5)
       v2 = 0x80;
+#ifdef SMW_RANDOMIZER
+    if (!g_rando_level_flags)
+#endif
     flag_ice_level = (flag_ice_level >> 1) + v2;
 LABEL_8:
     player_facing_direction = j;
     player_in_air_flag = 36;
     flag_sprites_locked = 0;
     if (timer_end_level_via_keyhole) {
-      misc_music_register_backup |= 0x7F;
+      if (AMK_KEEP(0xA6ED, 0xAD))
+        misc_music_register_backup |= 0x7F;
       LOBYTE(player_on_tilting_platform_xpos) = player_xpos | 4;
       LOBYTE(player_on_tilting_platform_ypos) = player_ypos + 16;
     }
@@ -2638,6 +3226,9 @@ LABEL_8:
       InitializeLevelRAM_00A6C7(7, 0x20);
       return;
     }
+#ifdef SMW_RANDOMIZER
+    if (!g_rando_level_flags)  // $00:A734 NOPed
+#endif
     flag_underwater_level = j;
     if (timer_end_level_via_keyhole | flag_override_no_yoshi_intro_for_midway_entrance)
       goto LABEL_8;
@@ -2677,6 +3268,10 @@ void GameMode11_LoadSublevel_00A796() {  // 00a796
 }
 
 void UploadLoadingLettersTiles() {  // 00a7c2
+#ifdef SMW_UBERASM
+  if (HACK_SITE(0xA7C2, &(HackRegs){ 0 }))  // a hack's version (nsmw1: its level-name card's font)
+    return;
+#endif
   SmwCopyToVram(0x6000, g_ram + 0x1977b, 0xc0);
   SmwCopyToVram(0x6100, g_ram + 0x1983B, 0xc0);
   SmwCopyToVram(0x64a0, g_ram + 0x198fB, 0xc0);
@@ -2727,16 +3322,32 @@ void BufferLoadingLetterTiles() {  // 00a82d
         p0 = &g_ram[0xb570];
     } while (v3 < 0x180);
   }
+#ifdef SMW_LM_OLD  // the game's code at $00:A871 in an old Lunar Magic hack (lm_old.c)
+  else if (LmOld_Flags() & kLmOld_LettersGfx00)
+    LmOld_BufferSp1Tiles();
+#endif
   flag_upload_load_screen_letters_tovram = 1;
   flag_restoresp1_tiles_after_mario_start = 1;
 }
 
 void UploadGraphicsFiles_Layer3() {  // 00a993
+#ifdef SMW_UBERASM
+  HACK_SITE(0xA99B, &(HackRegs){ 0 });  // a hack's code at LDA #$03 : STA $0F (its player graphics' cache)
+#endif
   for(int i = 0; i < 4; i++) {
     const uint8 *p0 = GraphicsDecompress(40 + i);
     SmwCopyToVram(0x4000 + i * 0x400, p0, 0x800);
   }
+#ifdef SMW_UBERASM
+  // A hack's own file for the sprite tiles here (LDY #$00 at $00A9CC: its Nintendo Presents
+  // logo, an ExGFX file with Lunar Magic's upload code).
+  uint8 gfx = UBER_ROM_BYTE(0xA9CC, 0xA0) == 0xA0 ? UBER_ROM_BYTE(0xA9CD, 0) : 0;
+  if (gfx >= 0x34 && !HAS_LM_FEATURE(kLmFeature_GfxUpload))
+    gfx = 0;
+  UploadGraphicsFiles_UploadGFXFile(0x6000, gfx, 0);
+#else
   UploadGraphicsFiles_UploadGFXFile(0x6000, 0, 0);
+#endif
 }
 
 void UploadGraphicsFiles() {  // 00a9da
@@ -2746,6 +3357,11 @@ void UploadGraphicsFiles() {  // 00a9da
 
   for (int i = 0; i < 4; i++)
     arr[3 - i] = kUploadGraphicsFiles_SpriteGFXList[4 * graphics_level_sprite_graphics_setting + i];
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON)  // the switch palaces' sp4 ($00:A8F2) is random
+    for (int i = 0; i < 4; i++)
+      arr[3 - i] = g_rando_ow.sprite_gfx[(4 * graphics_level_sprite_graphics_setting + i) & 0x7F];
+#endif
   for(int i = 3; i >= 0; i--) {
     uint16 vmaddr = kUploadGraphicsFiles_DATA_00A9D2[i] << 8;
     if (lunar_magic_upload_hack || misc_currently_loaded_sprite_graphics_files[i] != arr[i])
@@ -2762,7 +3378,16 @@ void UploadGraphicsFiles() {  // 00a9da
       arr[3 - i] = kUploadGraphicsFiles_FGAndBGGFXList[4 * misc_level_tileset_setting + i];
 
     static const uint8 kBgVramAddrs[6] = { 0x28,0x20,0x18,0x10,   8,   0 };
-    if (lunar_magic_upload_hack && lm_var9 == 0x42) {
+#ifdef SMW_FIX_UPSTREAM_BUGS  // $0F:F190: the overworld load stops after slot 4 (4 BG slots)
+    bool lm_bg_6_slots = misc_game_mode != 0x0C;  // (issue 20261205-103044)
+#else
+    bool lm_bg_6_slots = true;
+#endif
+#ifdef SMW_LM_OLD  // Lunar Magic 1.6x (and without its NMI hook): 4 slots, below
+    if (lunar_magic_upload_hack && lm_var9 == 0x42 && lm_bg_6_slots && !(LmOld_Flags() & kLmOld_Gfx4BgSlots)) {
+#else
+    if (lunar_magic_upload_hack && lm_var9 == 0x42 && lm_bg_6_slots) {
+#endif
       for(int i = 5; i >= 0; i--)
         UploadGraphicsFiles_UploadGFXFile(kBgVramAddrs[i] << 8, (i < 2) ? 0xff : arr[i - 2], i + 2);
     } else {
@@ -2786,7 +3411,16 @@ void UploadGraphicsFiles_UploadGFXFile(uint16 dst_addr, uint8 j, uint8 index) { 
   bool lunar_magic_upload_hack = HAS_LM_FEATURE(kLmFeature_GfxUpload);
 
   p0 = lunar_magic_upload_hack ? LmHook_UploadGFXFile(j, index) : GraphicsDecompress(j);
-  if (j == 1 && SMW_SPECIAL_WORLD_LOOK()) {
+#ifdef SMW_UBERASM
+  // After the decompression (the file in $7EAD00, Y = the file): a hack's code at CPY #$01 : BNE
+  // $AA80 (jumphalf: its GFX00 tiles, an SRAM-chosen tile set); $00AA73: the GFX01 test goes on,
+  // $00AA78: GFX31 in its place (jump: its own test for the autumn look).
+  uint32 hack_back = HACK_SITE(0xAA6F, &(HackRegs){ .y = j });
+  if (hack_back ? hack_back == 0xAA78 || (hack_back == 0xAA73 && SMW_SPECIAL_WORLD_LOOK(0x00AA73))
+               : j == 1 && SMW_SPECIAL_WORLD_LOOK(0x00AA73)) {
+#else
+  if (j == 1 && SMW_SPECIAL_WORLD_LOOK(0x00AA73)) {
+#endif
     p0 = GraphicsDecompress(0x31);
     j = 1;
   }
@@ -2909,7 +3543,7 @@ void BufferPalettesRoutines_Overworld() {  // 00ad25
 
   int tt = kBufferPalettesRoutines_DATA_00AD1E[(misc_level_tileset_setting & 0xF) - 1];
   const uint16 *v0 = &kGlobalPalettes_OW_Areas[tt * 28];
-  if (SMW_SPECIAL_WORLD_LOOK())
+  if (SMW_SPECIAL_WORLD_LOOK(0x00AD2A))
     v0 = &kGlobalPalettes_OW_AreasPassed[tt * 28];
   BufferPalettesRoutines_LoadColors(v0, 130, 6, 3);
   BufferPalettesRoutines_LoadColors(kGlobalPalettes_OW_Objects, 82, 6, 5);
@@ -2921,8 +3555,16 @@ static const uint16 kGlobalPalettes_TS_Layer3[] = {0x437F,     0,0x7F60,0x173F,0
 static const uint16 kGlobalPalettes_DATA_00B63C[] = {0x437F,     0, 0x320,0x7F60,0x437F,0x5BBF,0x327B, 0x8E7};
 
 void BufferPalettesRoutines_TitleScreen() {  // 00ada6
+#ifdef SMW_LM_NEWER  // a hack's own colours (lm_newer_ow.c, chunk "GTAB")
+  uint16 b63c[8], l3[8];
+  memcpy(b63c, LmGameTable(0x00B63C, kGlobalPalettes_DATA_00B63C, 16), 16);
+  memcpy(l3, LmGameTable(0x00B62C, kGlobalPalettes_TS_Layer3, 16), 16);
+  BufferPalettesRoutines_LoadColors(b63c, 16, 7, 0);
+  BufferPalettesRoutines_LoadColors(l3, 48, 7, 0);
+#else
   BufferPalettesRoutines_LoadColors(kGlobalPalettes_DATA_00B63C, 16, 7, 0);
   BufferPalettesRoutines_LoadColors(kGlobalPalettes_TS_Layer3, 48, 7, 0);
+#endif
 }
 
 static const uint16 kGlobalPalettes_IggyLarryPlatform[] = {
@@ -3100,6 +3742,12 @@ void PlayerState00_00B03E() {  // 00b03e
 void GraphicsDecompressionRoutines_DecompressGFX32And33() {  // 00b888
   if (HAS_LM_FEATURE(kLmFeature_4bppgfx)) {
     memcpy(g_ram + 0x7d00, kGfx33, kGfx33_SIZE);
+#ifdef SMW_UBERASM
+    // Lunar Magic's STY $00 : JMP $B8D7 (GFX32 into $7E2000): a hack's code there instead
+    // (smwbeta: its own player graphics, DMA'd by its cache byte; no GFX32).
+    uint32 back = HACK_SITE(0xB8A4, &(HackRegs){ .y = 0x2000 });
+    if (!back || back == 0xB8D7)
+#endif
     memcpy(g_ram + 0x2000, kGfx32, kGfx32_SIZE);
   } else {
     memcpy(g_ram + 0x2000, kGfx33, kGfx33_SIZE);
@@ -3214,7 +3862,7 @@ void GenerateTile() {  // 00beb0
       gta.ptr_lo_map16_data = GetPtrToLevelDataLayout();
       // @25: Write to 0x6 = 0x25: 0xbf67: r18=0x4100: r20=0xc19e: a = 0x25, x = 0x0, y = 0xd, c = 0, r4 = 24, r5 = 40, r6 = 25, r9=1, blocks_ypos = 482/15e
       uint8 v3, v4, r4;
-      if (g_lunar_magic) {
+      if (LM_333) {
         if ((r9 & 1) != 0) {
           v3 = HIBYTE(blocks_ypos) & 1;
           v4 = HIBYTE(blocks_xpos);
@@ -3250,7 +3898,7 @@ void GenerateTile() {  // 00beb0
           v8 = mirror_current_layer2_ypos;
         }
       } else {
-        if (g_lunar_magic) {
+        if (LM_333) {
           v7 = mirror_current_layer1_xpos;
           v8 = mirror_current_layer1_ypos;
           if (misc_current_layer_being_processed) {
@@ -3277,6 +3925,14 @@ void GenerateTile() {  // 00beb0
 }
 
 void SetItemMemoryBit() {  // 00c00d
+#ifdef SMW_LM_NEWER  // a hack's item memory setting 3 fix at $00:C058: nothing marked (chunk "GPAT")
+  if (misc_item_memory_setting == 3 && (LmGamePatch(NULL) & kLmGamePatch_ItemMemory3Fix))
+    return;
+#endif
+#ifdef SMW_FIX_UPSTREAM_BUGS  // setting 3 (a hack's level header) reads past the 3-entry table at
+  if ((misc_item_memory_setting & 0xF) >= 3)  // $00:BFFF: the ROM gets $4080 ($00:C005) and
+    return;  // writes to open bus ($5A78-$5E77 in the caller's bank); nothing marked
+#endif
   uint16 r4 = (uint16)(blocks_xpos & 0xFF00) >> 6;
   r4 |= (uint8)(blocks_xpos & 0x80) >> 7;
   if ((blocks_ypos & 0x100) != 0)
@@ -3294,7 +3950,7 @@ void sub_C077(GenTileArgs *gta) {  // 00c077
   uint16 v0 = blocks_ypos & 0x1F0 | ((uint8)blocks_xpos >> 4);
   uint16 v1 = blocks_map16_to_generate;
   uint8 *v2 = gta->ptr_lo_map16_data + v0;
-  if (g_lunar_magic)
+  if (LM_GENTILE_HI0)
     v2[0x10000] = 0;
   else
     v2[0x10000] &= ~1;
@@ -3312,7 +3968,7 @@ void GenericPage01Tile(GenTileArgs *gta) {  // 00c0c4
   uint16 v0 = blocks_ypos & 0x1F0 | ((uint8)blocks_xpos >> 4);
   uint16 v1 = (uint8)(blocks_map16_to_generate - 9);
   uint8 *v2 = gta->ptr_lo_map16_data + v0;
-  if (g_lunar_magic)
+  if (LM_GENTILE_HI1)
     v2[0x10000] = 1;
   else
     v2[0x10000] |= 1;
@@ -3337,7 +3993,7 @@ void GenericPage01Tile_00C0FB(GenTileArgs *gta, uint16 j) {  // 00c0fb
     if (v2 <= gta->r12)
       return;
 LABEL_X:
-    if (g_lunar_magic)
+    if (LM_333)
       goto LABEL_11;
   } else {
 LABEL_11:;
@@ -3536,14 +4192,14 @@ LABEL_11:
       if ((counter_local_frames & 3) == 0) {
         if (flag_active_bonus_game) {
           if (timer_bonus_game_end == 68)
-            io_music_ch1 = 20;
+            io_music_ch1 = AMK_SONG(0xC526, 20);
           if (timer_bonus_game_end == 1)
             misc_game_mode = 11;
         }
         uint8 v3 = timer_blue_pswitch;
         if (timer_blue_pswitch < timer_silver_pswitch)
           v3 = timer_silver_pswitch;
-        if ((misc_music_register_backup & 0x80) == 0 && v3 == 1) {
+        if ((!AMK_KEEP(0xC541, 0x30) || (misc_music_register_backup & 0x80) == 0) && v3 == 1) {
           v3 = spr45_directional_coins_despawn_timer;
           if (!spr45_directional_coins_despawn_timer)
             io_music_ch1 = misc_music_register_backup;
@@ -3831,14 +4487,14 @@ void PlayerState00_00C96B() {  // 00c96b
     PlayerState00_SetMarioPeaceImg();
     if (timer_show_victory_pose) {
       if (!--timer_show_victory_pose)
-        io_music_ch1 = 17;
+        io_music_ch1 = AMK_SONG(0xC9BD, 17);
     } else {
       PlayerState00_00CA44();
       io_controller_hold1 = 1;
       PlayerState00_00CD24();
       if (!timer_hdmawindow_scaling_factor) {
         uint8 v0 = flag_secret_goal_sprite + 1;
-        if (flag_secret_goal_sprite == 2 && !g_lunar_magic) {
+        if (flag_secret_goal_sprite == 2 && !LM_333) {
           ow_players_map[0] = 1;
           v0 = 0;
         }
@@ -3856,7 +4512,7 @@ void PlayerState00_00C96B() {  // 00c96b
       }
     }
   } else {
-    if (timer_end_level >= (g_lunar_magic ? 0x38 : 0x28)) {
+    if (timer_end_level >= (LM_333 ? 0x38 : 0x28)) {
       player_facing_direction = 1;
       io_controller_hold1 = 1;
       player_xspeed = 5;
@@ -3898,6 +4554,10 @@ LABEL_9:
 }
 
 void PlayerState00_SetMidpointFlag() {  // 00ca2b
+#ifdef SMW_UBERASM
+  if (Uber_Site(0xCA2B, 0))  // a hack's code at $00CA2B (dragon coins kept at the midway)
+    return;
+#endif
   flag_got_midpoint = 1;
 }
 
@@ -3993,6 +4653,10 @@ PairU8 UpdateHDMAWindowBuffer_00CC14(uint16 j, HdmaPtrs hptr, uint8 r1) {  // 00
 void PlayerState00() {  // 00cc68
   if ((io_controller_hold2 & 0x20) != 0 && io_controller_press2 == 0x80 && ++debug_free_movement >= 3)
     debug_free_movement = 0;
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON && g_rando_ow.dev_fly && Rando_DevFly())
+    return;
+#endif
   if (timer_end_level) {
     PlayerState00_HandleEndOfLevel();
   } else {
@@ -4044,6 +4708,18 @@ void PlayerState00_00CD36() {  // 00cd36
   PlayerState00_00CD39();
 }
 
+#ifdef SMW_UBERASM
+// LDA $148F : ORA $187A : BNE $CD79: a hack's code there decides ($CD56: the climbing test
+// goes on).
+static bool PlayerState00_MayClimb(void) {
+  uint32 back = HACK_SITE(0xCD4E, &(HackRegs){ 0 });
+  return back ? back == 0xCD56 : !(player_riding_yoshi_flag | player_carrying_something_flag2);
+}
+#define PLAYER_MAY_CLIMB_00CD4E() PlayerState00_MayClimb()
+#else
+#define PLAYER_MAY_CLIMB_00CD4E() !(player_riding_yoshi_flag | player_carrying_something_flag2)
+#endif
+
 void PlayerState00_00CD39() {  // 00cd39
   player_turning_around_flag = 0;
   if (timer_inflate_from_pballoon) {
@@ -4051,7 +4727,7 @@ void PlayerState00_00CD39() {  // 00cd39
   } else {
     if (flag_player_climb_on_air)
       player_collision_var8b = 31;
-    if (player_climbing_flag || !(player_riding_yoshi_flag | player_carrying_something_flag2) && (player_collision_var8b & 0x1B) == 27 &&
+    if (player_climbing_flag || PLAYER_MAY_CLIMB_00CD4E() && (player_collision_var8b & 0x1B) == 27 &&
                                     (io_controller_hold1 & 0xC) != 0 &&
                                     (player_in_air_flag || (io_controller_hold1 & 8) != 0 || (player_collision_var8b & 4) != 0)) {
       player_climbing_flag = player_collision_var8b;
@@ -4270,6 +4946,16 @@ LABEL_57:
     ++v4;
   uint8 v6 = kSetPlayerPose_DATA_00CEA1[v4];
   player_facing_direction = v6;
+#ifdef SMW_UBERASM
+  HackRegs r = { .a = v6, .x = v4 };
+  uint32 back = HACK_SITE(0xCF3F, &r);  // a hack's code at LDY $19 : CPY #$02 : BNE (which power-ups swing)
+  if (back) {
+    if (back == 0xCF45)
+      InitializeCapeSwingOrNetPunch((uint8)r.a);
+    SetPlayerPose_Entry4(kSetPlayerPose_DATA_00CE99[(uint8)r.x]);
+    return;
+  }
+#endif
   if (player_current_power_up == 2)
     InitializeCapeSwingOrNetPunch(v6);
   SetPlayerPose_Entry4(kSetPlayerPose_DATA_00CE99[v4]);
@@ -4301,8 +4987,15 @@ LABEL_11:
   v3 = player_walking_frame;
   if (!player_anim_timer) {
     uint8 v4 = player_walking_frame - 1;
-    if ((int8)v4 < 0)
+    if ((int8)v4 < 0) {
+#ifdef SMW_UBERASM
+      HackRegs r = { .a = v4, .x = a };
+      if (HACK_SITE(0xCFEE, &r))  // a hack's code at LDY $19 : LDA $DC78,y (walking frames per power-up)
+        v4 = (uint8)r.a;
+      else
+#endif
       v4 = SMW_ROM_TABLE(kSetPlayerPose_WalkingPoseCount, kSetPlayerPose_WalkingPoseCount_SIZE, player_current_power_up, 0xDC78);
+    }
     v2 = v4;
     player_anim_timer = kSetPlayerPose_AnimationSpeedTable[player_anim_speed_index | (a >> 3)];
     goto LABEL_11;
@@ -4337,6 +5030,10 @@ void InitializeCapeSwingOrNetPunch(uint8 a) {  // 00d044
 }
 
 void CheckPowerUpSpecificPlayerAttacks() {  // 00d062
+#ifdef SMW_UBERASM
+  if (HACK_SITE(0xD062, &(HackRegs){ 0 }))  // a hack's version of the routine (its power-ups' attacks)
+    return;
+#endif
   if (player_current_power_up == 2) {
     if ((io_controller_press1 & 0x40) != 0 && !(player_spin_jump_flag | (uint8)(player_riding_yoshi_flag | player_ducking_flag))) {
       timer_active_cape_spin = 18;
@@ -4361,15 +5058,41 @@ void PlayerState09_Death() {  // 00d0b6
     misc_exit_level_action = 0x80;
     if (!flag_prevent_yoshi_carry_over)
       yoshi_carry_over_levels_flag = 0;
-    if (((SMW_CHEAT_ON(kSmwCheat_InfiniteLives) ? player_current_life_count : --player_current_life_count) & 0x80) == 0) {
+    if (((
+#ifdef SMW_RANDOMIZER
+          // $00:D0D8 DEC $0DBE NOPed: BPL sees the flags of LDA $1B9B
+          (RANDO_ON && g_rando_level.infinite_lives) ? flag_prevent_yoshi_carry_over :
+#endif
+#ifdef SMW_UBERASM
+          // A hack's $00:D0D8 DEC $0DBE NOPed (the Retry System's infinite lives): the same
+          UBER_ROM_BYTE(0xD0D8, 0xCE) == 0xEA ? flag_prevent_yoshi_carry_over :
+#endif
+          SMW_CHEAT_ON(kSmwCheat_InfiniteLives) ? player_current_life_count : --player_current_life_count) & 0x80) == 0) {
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      // Lunar Magic's hook at $00:D0E8 ($05:8E30): back to the overworld when the level has no
+      // timer ($7FFFE0 == 0), TIME UP only when a running timer is 000 (upstream has != 0)
+      if (HAS_LM_FEATURE(kLmFeature_TimerTweaks) && lm_timer_var == 0 || 
+#else
       if (HAS_LM_FEATURE(kLmFeature_TimerTweaks) && lm_timer_var != 0 || 
+#endif
+#ifdef SMW_RANDOMIZER
+          // $03:D6C5: TIME UP only when the timer ran out, not in a level with time 0
+          (RANDO_ON && g_rando_level.timeup_fix && !(misc_status_bar_tilemap[55] & 0x80)) ||
+#endif
+#ifdef SMW_UBERASM
+          // A hack's BRA for the BNE at $00D0F1: never TIME UP (ysq, smwcp1/2, drmario, msq...)
+          UBER_ROM_BYTE(0xD0F1, 0xD0) == 0x80 ||
+          // A hack's own test at $00D0E6 (TIME UP only when the time ran out: jump, nsmw2...)
+          counter_timer_ones | counter_timer_tens | Uber_TimeUpHundreds(counter_timer_hundreds)) {
+#else
           counter_timer_ones | counter_timer_tens | counter_timer_hundreds) {
+#endif
         misc_game_mode = 11;
         return;
       }
       misc_death_message_to_display = 29;
     } else {
-      io_music_ch1 = 10;
+      io_music_ch1 = AMK_SONG(0xD0DE, 10);
       misc_death_message_to_display = 20;
     }
     timer_display_death_message_animation = -64;
@@ -4508,8 +5231,13 @@ void PlayerStateXX_EnterPipe_00D22D() {  // 00d22d
 }
 
 void PlayerStateXX_EnterPipe_00D26A() {  // 00d26a
-  player_current_layer_priority = 0;
-  yoshi_in_pipe = 0;
+#ifdef SMW_UBERASM
+  if (!HACK_SITE(0xD26A, &(HackRegs){ 0 }))  // (a hack's code in place of the two STZs)
+#endif
+  {
+    player_current_layer_priority = 0;
+    yoshi_in_pipe = 0;
+  }
   PlayerStateXX_PowerupAnims_Done();
 }
 
@@ -4545,6 +5273,12 @@ LABEL_6:
   UpdatePlayerSpritePosition();
 }
 
+#ifdef SMW_FIX_UPSTREAM_BUGS
+// The carry at the JSR $FE4A (SpawnPlayerTurnAroundSmoke), which $00:FE79's ADC adds when Down
+// isn't held (issue 20261208-105726)
+uint8 g_turn_smoke_carry;
+#endif
+
 void HandlePlayerPhysics() {  // 00d5f2
   uint8 v4;
   uint8 r1 = 0;
@@ -4554,6 +5288,9 @@ void HandlePlayerPhysics() {  // 00d5f2
       player_ducking_flag = io_controller_hold1 & 4;
       flag_cape_to_sprite_interaction = 0;
     }
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    g_turn_smoke_carry = misc_player_on_solid_sprite >= 2;  // $00:D60E: CMP #$02
+#endif
     if (misc_player_on_solid_sprite == 2 || (player_blocked_flags & 8) != 0 ||
         ((io_controller_press2 | io_controller_press1) & 0x80) == 0) {
       if (player_ducking_flag) {
@@ -4569,20 +5306,40 @@ void HandlePlayerPhysics() {  // 00d5f2
         v0 = -player_xspeed;
       uint8 v1 = (v0 >> 2) & 0xFE;
       if ((io_controller_press2 & 0x80) == 0 || player_carrying_something_flag2) {
-        io_sound_ch2 = 1;
+        AMK_STORE(0xD65E, io_sound_ch2, 1);  // AMK may move the jump sound
       } else {
+#ifdef SMW_UBERASM
+        HackRegs r = { .a = 0, .x = v1 };
+        if (HACK_SITE(0xD645, &r)) {  // a hack's code at INC A : STA $140D (which power-ups spin)
+          v1 = (uint8)r.x;
+        } else
+#endif
+        {
         player_spin_jump_flag = player_carrying_something_flag2 + 1;
         io_sound_ch3 = 4;
+        }
         player_spinjump_fireball_timer = kHandlePlayerPhysics_DATA_00D5F0[player_facing_direction];
-        if (player_riding_yoshi_flag)
+        if (player_riding_yoshi_flag) {
+#ifdef SMW_FIX_UPSTREAM_BUGS
+          g_turn_smoke_carry = v0 >> 1 & 1;  // $00:D638: the second LSR
+#endif
           goto LABEL_25;
+        }
         ++v1;
       }
-      player_yspeed = kHandlePlayerPhysics_JumpHeightTable[v1];
+      player_yspeed = SMW_ROM_TABLE(kHandlePlayerPhysics_JumpHeightTable, 16, v1, 0xD2BD);
+#ifdef SMW_RANDOMIZER
+      if (RANDO_ON)
+        Rando_PlayerJumped();
+#endif
       uint8 v2 = 11;
       if (player_pmeter >= 0x70) {
-        if (!timer_wait_before_cape_flight_begins)
+        if (!timer_wait_before_cape_flight_begins) {
+#ifdef SMW_UBERASM
+          if (!HACK_SITE(0xD676, &(HackRegs){ 0 }))  // a hack's code at LDA #$50 : STA $149F
+#endif
           timer_wait_before_cape_flight_begins = 80;
+        }
         v2 = 12;
       }
       player_in_air_flag = v2;
@@ -4630,20 +5387,38 @@ LABEL_40:
         !timer_player_slides_when_turing) {
       if (!flag_ice_level) {
         player_turning_around_flag = 13;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+        g_turn_smoke_carry = 0;  // $00:D6EF: ASL of 0 or 1
+#endif
         SpawnPlayerTurnAroundSmoke();
       }
       v4 -= 112;
     }
     goto LABEL_46;
   }
-  if (v3 != player_facing_direction && (io_controller_press1 & 0x80) == 0)
+  if (v3 != player_facing_direction && (io_controller_press1 & 0x80) == 0) {
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    g_turn_smoke_carry = v3 >= player_facing_direction;  // $00:D6BB: CMP $76
+#endif
     goto LABEL_27;
+  }
   player_slope_player_is_on1 = kHandlePlayerPhysics_DATA_00D5EE[player_facing_direction];
   r1 = io_controller_hold1 & 1;
   v4 = player_slope_player_is_on1 | (4 * v3);
 LABEL_46:;
+#ifdef SMW_UBERASM
+  {  // $00D713, a hack's code before the run button's test (X: the speed index)
+    HackRegs hr = { .x = v4 };
+    if (HACK_SITE(0xD713, &hr) == 0xD717)
+      v4 = (uint8)hr.x;
+  }
+#endif
   uint8 v5 = 0;
+#ifdef SMW_LM_NEWER  // a hack's `BVC $00` at $00:D717: always the Y path (lm_newer_ow.c, "GTAB")
+  if ((io_controller_hold1 & 0x40) == 0 && !LmNewer_AutoRun())
+#else
   if ((io_controller_hold1 & 0x40) == 0)
+#endif
     goto LABEL_54;
   v4 += 2;
   v5 = 1;
@@ -4666,8 +5441,13 @@ LABEL_54:
 }
 
 void HandlePlayerPhysics_00D742(uint8 k, uint8 j) {  // 00d742
+#ifdef SMW_RANDOMIZER
+  uint8 top = RANDO_ON ? Rando_PlayerMaxSpeed(kHandlePlayerPhysics_DATA_00D535[j]) : kHandlePlayerPhysics_DATA_00D535[j];
+  if (player_xspeed == top || ((top ^ (player_xspeed - top)) & 0x80) == 0) {
+#else
   if (player_xspeed == kHandlePlayerPhysics_DATA_00D535[j] ||
       ((kHandlePlayerPhysics_DATA_00D535[j] ^ (player_xspeed - kHandlePlayerPhysics_DATA_00D535[j])) & 0x80) == 0) {
+#endif
     HandlePlayerPhysics_00D76B();
   } else {
     int v2 = k >> 1;
@@ -4705,6 +5485,10 @@ void HandlePlayerPhysics_00D772(uint8 k, uint8 j) {  // 00d772
 
 void HandlePlayerPhysics_InAir() {  // 00d7e4
   uint8 v0, v6;
+#ifdef SMW_UBERASM
+  if (HACK_SITE(0xD7E4, &(HackRegs){ 0 }))  // a hack's version of the routine (its cape flight)
+    return;
+#endif
   if (!player_cape_flying_phase) {
     if (!player_in_air_flag || player_spin_jump_flag | (uint8)(player_riding_yoshi_flag | player_carrying_something_flag2) ||
         (int8)player_sliding_on_ground > 0 || (player_sliding_on_ground = 0, player_current_power_up != 2) ||
@@ -4839,8 +5623,9 @@ void HandlePlayerPhysics_00D94F() {  // 00d94f
   uint8 v0 = player_yspeed;
   if ((player_yspeed & 0x80) != 0)
     v0 = 0;
-  if ((int8)(kHandlePlayerPhysics_DATA_00D7D9[v0 >> 3] - player_furthest_cape_dive_stage) < 0)
-    player_furthest_cape_dive_stage = kHandlePlayerPhysics_DATA_00D7D9[v0 >> 3];
+  uint8 dive = SMW_ROM_TABLE(kHandlePlayerPhysics_DATA_00D7D9, 11, v0 >> 3, 0xD7D9);
+  if ((int8)(dive - player_furthest_cape_dive_stage) < 0)
+    player_furthest_cape_dive_stage = dive;
 }
 
 void HandlePlayerPhysics_UpdatePMeter() {  // 00d968
@@ -5011,7 +5796,7 @@ LABEL_15:
   if ((io_controller_press1 & 0x80) != 0) {
     player_in_air_flag = 11;
     player_yspeed = kHandlePlayerPhysics_JumpFromVineYSpeed[player_swimming_flag];
-    io_sound_ch2 = 1;
+    AMK_STORE(0xDBA5, io_sound_ch2, 1);
 LABEL_29:
     player_climbing_flag = 0;
     return;
@@ -5077,6 +5862,10 @@ void UpdatePlayerSpritePosition() {  // 00dc2d
 
 void PlayerDraw() {  // 00e2bd
   int8 v4;
+#ifdef SMW_UBERASM
+  if (Uber_PlayerGfx(kUberR_PlayerDraw))  // a hack's own player graphics (smw_uberasm.c)
+    return;
+#endif
   if (player_hide_player_tile_flags != 0xFF)
     PlayerGFXRt_01EA70();
   if (timer_player_palette_cycle)
@@ -5090,6 +5879,11 @@ void PlayerDraw() {  // 00e2bd
         v4 = (counter_global_frames & 3) + 4;
         goto LABEL_18;
       } else {
+#ifdef SMW_AMK
+        if (g_amk_addmusick)
+          Amk_StarEnded();
+        else
+#endif
         if (misc_music_register_backup != 0xFF) {
           misc_music_register_backup &= ~0x80;
           uint8 t = misc_music_register_backup;
@@ -5262,6 +6056,10 @@ void HandlePlayerLevelCollision() {  // 00e92b
       RunPlayerBlockCode();
       player_xpos -= misc_second_level_layer_xpos;
       player_ypos -= misc_second_level_layer_ypos;
+#ifdef SMW_LM_NEWER
+      if (g_lunar_magic)
+        LmHook_PlayerLayer2Collision();
+#endif
     }
     player_on_ground_flag *= 2;
     temp8e = misc_level_layout_flags & 0x41;
@@ -5311,6 +6109,10 @@ void HandlePlayerLevelColl_00E9C8(uint8 j, uint8 sign) {  // 00e9c8
       }
     }
     player_blocked_flags |= kHandlePlayerLevelColl_DATA_00E90A[j];
+#ifdef SMW_LM_NEWER  // the Walljump/Note Block Glitch Fix's $00:E9F6 (lm_newer_ow.c)
+    if (LmGamePatch(NULL) & kLmGamePatch_WalljumpFix)
+      LmNewer_WalljumpPushOut();
+#endif
   }
   HandlePlayerLevelColl_00E9FB();
 }
@@ -5330,7 +6132,13 @@ void HandlePlayerLevelColl_00EA08() {  // 00ea08
 
 void HandlePlayerLevelColl_00EA0D() {  // 00ea0d
   if ((player_blocked_flags & 3) != 0 &&
+#ifdef SMW_LM_NEWER  // the Walljump/Note Block Glitch Fix's $00:EA16 BRA: pushed out where the wall was found
+      ((LmGamePatch(NULL) & kLmGamePatch_WalljumpFix) ||
+       (player_xpos += *(uint16 *)&kHandlePlayerLevelColl_DATA_00E90D[player_blocked_flags & 2], 1)) &&
+      (player_blocked_flags & 0x80) == 0 &&
+#else
       (player_xpos += *(uint16 *)&kHandlePlayerLevelColl_DATA_00E90D[player_blocked_flags & 2], (player_blocked_flags & 0x80) == 0) &&
+#endif
       (player_anim_speed_index = 3,
        ((kHandlePlayerLevelColl_DATA_00E90D[player_blocked_flags & 2] ^ player_xspeed) & 0x80) != 0)) {
     player_xspeed = 0;
@@ -5381,8 +6189,13 @@ void HandlePlayerLevelColl_00EA34() {  // 00ea34
     return;
   }
   if ((io_controller_hold2 & 0x80) != 0 && !player_carrying_something_flag2) {
+#ifdef SMW_UBERASM
+    if (!HACK_SITE(0xEA89, &(HackRegs){ 0 }))  // a hack's code at INC A : STA $140D (which power-ups spin)
+#endif
+    {
     player_spin_jump_flag = player_carrying_something_flag2 + 1;
     io_sound_ch3 = 4;
+    }
   }
   if ((player_blocked_flags & 8) != 0) {
     SpawnPlayerBreathBubble();
@@ -5435,6 +6248,7 @@ void RunPlayerBlockCode() {  // 00eadb
   v1 += 2;
   if (player_current_power_up && RunPlayerBlockCode_00EFE8_ReturnsTwice(v1))
     return;
+  CBLK_SITE(0x00EB37);
   if ((uint8)GetPlayerLevelCollisionMap16ID_WallRun(v1 += 2).first) {
 LABEL_11:
     LOBYTE(player_xpos) = player_xpos & 0xF0 | 8;
@@ -5486,6 +6300,7 @@ void RunPlayerBlockCode_EB77() {  // 00eb77
     ++player_hdir_block_touched;
   }
   player_vdir_push_out_of_block = (*((uint8 *)kGetPlayerLevelCollisionMap16ID_DATA_00E89C + v0 + 6) + player_ypos_in_block) & 0xF;
+  CBLK_SITE(0x00EBAF);
   PairU16 wr = GetPlayerLevelCollisionMap16ID_WallRun(v0 += 2);
   int8 v2 = wr.first;
   v3 = wr.second;
@@ -5532,6 +6347,7 @@ LABEL_25:
       player_collision_var8a |= 1;
   }
 LABEL_30:;
+  CBLK_SITE(0x00EC24);
   PairU16 v5 = GetPlayerLevelCollisionMap16ID_WallRun(v0 += 2);
   uint8 second = v5.second;
   if (!LOBYTE(v5.first)) {
@@ -5540,6 +6356,7 @@ LABEL_30:;
   }
   if (LOBYTE(v5.second) < 0x11 || LOBYTE(v5.second) >= 0x6E) {
 LABEL_35:;
+    CBLK_SITE(0x00EC3A);
     PairU16 v7 = GetPlayerLevelCollisionMap16ID_WallRun(v0 += 2);
     second = v7.second;
     if (!LOBYTE(v7.first)) {
@@ -5562,11 +6379,17 @@ LABEL_39:
 LABEL_42:
     if (!blocks_note_block_bounce_flag || blocks_currently_processed_map16_tile_lo != 82) {
       uint8 t = kHandlePlayerLevelColl_DATA_00E90A[v4];
+#ifdef SMW_LM_NEWER  // the Walljump/Note Block Glitch Fix's $00:EC7E (lm_newer_ow.c)
+      if (LmGamePatch(NULL) & kLmGamePatch_WalljumpFix)
+        t = LmNewer_WalljumpBlockSide(t);
+      else
+#endif
       player_blocked_flags |= t;
       RunPlayerBlockCode_CheckIfPlayerTouchingHurtBlock(blocks_currently_processed_map16_tile_lo, t & 3, true);
     }
   }
 LABEL_45:;
+  CBLK_SITE(0x00EC8A);
   PairU16 v8 = GetPlayerLevelCollisionMap16ID_WallRun(v0 += 2);
   int8 v9 = v8.first;
   v10 = v8.second;
@@ -5585,6 +6408,7 @@ LABEL_45:;
   if ((uint8)v10 >= 0x6E) {
     if ((uint8)v10 >= 0xD8) {
       blocks_ypos += 16;
+      CBLK_SITE(0x00ECC7);
       PairU16 pair = GetPlayerLevelCollisionMap16ID_Entry2(v0);
       v11 = pair.second;
       if (!LOBYTE(pair.first) || LOBYTE(pair.second) < 0x6E ||
@@ -5616,6 +6440,10 @@ LABEL_62:;
       }
       player_blocked_flags |= 8;
     } else {
+#ifdef SMW_LM_NEWER  // the Walljump/Note Block Glitch Fix's $00:ED1C (lm_newer_ow.c)
+      if (LmGamePatch(NULL) & kLmGamePatch_WalljumpFix)
+        LmNewer_WalljumpLowGap();
+#endif
       player_blocked_flags = player_blocked_flags & 0xF4 | 9;
       player_xspeed = 0;
     }
@@ -5626,6 +6454,7 @@ LABEL_62:;
       io_sound_ch1 = 1;
   }
 LABEL_73:;
+  CBLK_SITE(0x00ED4A);
   PairU16 v18 = GetPlayerLevelCollisionMap16ID_WallRun(v0 += 2);
   uint8 v19 = v18.second;
   if (!LOBYTE(v18.first)) {
@@ -5645,10 +6474,12 @@ LABEL_73:;
       return;
     }
     blocks_ypos -= 16;
+    CBLK_SITE(0x00ED73);
     PairU16 v20 = GetPlayerLevelCollisionMap16ID_Entry2(v0);
     v19 = v20.second;
     if (!LOBYTE(v20.first) || LOBYTE(v20.second) < 0x6E || LOBYTE(v20.second) >= 0xD8) {
 LABEL_95:;
+      CBLK_SITE(0x00EDE9);
       PairU16 v23 = GetPlayerLevelCollisionMap16ID_WallRun(v0 += 2);
       if (!LOBYTE(v23.first)) {
         RunPlayerBlockCode_00F309(v23.second);
@@ -5746,7 +6577,7 @@ LABEL_10:
       misc_color_of_palace_switch_pressed1 = 1;
       sprites_color_of_flat_palace_switch_to_spawn = v1;
       RunPlayerBlockCode_SpawnFlatPalaceSwitch();
-      io_music_ch1 = 12;
+      io_music_ch1 = AMK_SONG(0xEEC3, 12);
       misc_music_register_backup = -1;
       timer_end_level = 8;
     }
@@ -5859,6 +6690,7 @@ bool RunPlayerBlockCode_00EFE8_ReturnsTwice(uint8 k) {  // 00efe8
   unsigned int v3;
   bool ret = false;
 
+  CBLK_SITE(0x00EFE8);
   PairU16 pair = GetPlayerLevelCollisionMap16ID_WallRun(k);
   int8 v2 = pair.first;
   v3 = HIWORD(pair.second);
@@ -5938,7 +6770,11 @@ void CheckIfBlockWasHit_Entry3(uint8 a, uint8 j) {  // 00f17f
   uint8 r6 = j;
   uint8 r7 = kCheckIfBlockWasHit_DATA_00F0C8[a];
   r4 = kCheckIfBlockWasHit_DATA_00F05C[a];
+#ifdef SMW_RANDOMIZER
+  int8 v2 = g_rando ? Rando_RomByte(0x00F080 + a) : kCheckIfBlockWasHit_DATA_00F080[a];  // removeCape/AllPowerups
+#else
   int8 v2 = kCheckIfBlockWasHit_DATA_00F080[a];
+#endif
   if (v2 >= 0)
     goto LABEL_9;
   if (v2 != -1) {
@@ -6047,9 +6883,21 @@ void RunPlayerBlockCode_00F2C9(uint8 j, uint8 a) {  // 00f2c9
     blocks_map16_to_generate = 2;
     GenerateTile();
     SpawnGlitterEffectForCoin();
+#ifdef SMW_UBERASM
+    if (Uber_Site(0xF2D8, 0))  // a hack's code at $00F2D8-$00F2EC (the Retry System's checkpoint)
+      return;
+#endif
+#ifdef SMW_LM_OLD
+    if ((g_lunar_magic && !(LmOld_Flags() & kLmOld_MidwayNeeds13CD)) || lm_var13CD)
+#else
     if (g_lunar_magic || lm_var13CD)
+#endif
       PlayerState00_SetMidpointFlag();
+#ifdef SMW_RANDOMIZER
+    if (!player_current_power_up && !g_rando_pw.midpoint_nogrow)  // $00:F2E2 BRA (removeAllPowerups)
+#else
     if (!player_current_power_up)
+#endif
       player_current_power_up = 1;
     io_sound_ch1 = 5;
   } else {
@@ -6078,6 +6926,10 @@ void RunPlayerBlockCode_00F309(uint8 j) {  // 00f309
     goto LABEL_15;
   }
   if (j != 42 || timer_blue_pswitch) {
+#ifdef SMW_UBERASM
+    if (j >= 0x2D && Uber_Site(0xF332, j))  // a hack's code for a dragon coin (its key saved)
+      return;
+#endif
     if (j != 45) {
       if (j < 0x2D) {
         GiveCoins_OneCoin();
@@ -6200,6 +7052,12 @@ uint16 GetLevelLayoutPtr_Vertical(int i) {
 uint16 GetLevelLayoutPtr_Horizontal(int i) {
   if (i >= 32)
     printf("WARNING: GetLevelLayoutPtr_Horizontal: Reading invalid slot %d\n", i);
+#ifdef SMW_GLITCH_FIDELITY  // past the 32 screens (a line-guided sprite at X screen $FF): the
+  // game's code reads on in the ROM's tables at $00:BA60/$00:BA9C (the unmodified game, and
+  // Lunar Magic before 3.00, e.g. $01:D97B), Lunar Magic 3.x's in RAM ($0CB6/$0CD6, below)
+  if (i >= 32 && !LM_333)
+    return PAIR16(SmwRomByte(0xBA9C + i), SmwRomByte(0xBA60 + i));
+#endif
   if (HAS_LM_FEATURE(kLmFeature_LoadLevel))
     return PAIR16(L1_Screen_8bit_Hi[i], L1_Screen_8bit_Lo[i]);
   else
@@ -6235,11 +7093,11 @@ PairU16 GetPlayerLevelCollisionMap16ID_Entry2(uint8 k) {  // 00f465
     }
   }
   blocks_currently_processed_map16_tile_lo = g_ram[r0w];
-  uint8 v7 = LmHook_ModifyMap16IDForSpecialBlocks(g_ram[0x10000 + r0w]);
+  uint8 v7 = CBLK_LOOKUP(kCblk_Player, g_ram[0x10000 + r0w], r0w, k, 0);
   return MakePairU16_AY(v7, blocks_currently_processed_map16_tile_lo);
 
 default_return:
-  if (g_lunar_magic)
+  if (LM_333)
     blocks_currently_processed_map16_tile_lo = 0x25;
   return MakePairU16_AY(0, 0x25);
 }
@@ -6278,7 +7136,7 @@ void PlayerState00_CheckPlayerPitFall() {  // 00f595
     if (in_yoshi_wings_bonus_area)
       PlayerState00_00C95B();
     else
-      DamagePlayer_PitFall();
+      UBER_CALL_SITE(0xF5B2, DamagePlayer_PitFall());
   }
 }
 
@@ -6289,6 +7147,10 @@ void DamagePlayer_Hurt() {  // 00f5b7
     counter_pink_berry_cloud_coins = 0;
     if (player_wall_walk_status)
       RunPlayerBlockCode_00EB48(player_wall_walk_status & 1);
+#ifdef SMW_UBERASM
+    if (Uber_Hurt())  // a hack's code at $00F5D5 (Better Powerdown, health systems)
+      return;
+#endif
     if (player_current_power_up) {
       if (player_current_power_up == 2 && player_cape_flying_phase) {
         io_sound_ch1 = 15;
@@ -6296,7 +7158,7 @@ void DamagePlayer_Hurt() {  // 00f5b7
         timer_player_hurt = 48;
         DamagePlayer_00F622();
       } else {
-        io_sound_ch1 = 4;
+        AMK_SFX(0xF5F3, io_sound_ch1, 4);
         DropReservedItem();
         player_current_state = 1;
         player_current_power_up = 0;
@@ -6309,12 +7171,20 @@ void DamagePlayer_Hurt() {  // 00f5b7
 }
 
 void DamagePlayer_Kill() {  // 00f606
+#ifdef SMW_UBERASM
+  if (Uber_Routine(kUberR_Kill))  // a hack's patched routine: death counters, retry (smw_uberasm.c)
+    return;
+#endif
   player_yspeed = -112;
   DamagePlayer_PitFall();
 }
 
 void DamagePlayer_PitFall() {  // 00f60a
-  io_music_ch1 = 9;
+#ifdef SMW_UBERASM
+  if (Uber_Routine(kUberR_PitFall))  // a hack's patched routine (smw_uberasm.c)
+    return;
+#endif
+  io_music_ch1 = AMK_SONG(0xF60B, 9);
   misc_music_register_backup = -1;
   player_current_state = 9;
   player_spin_jump_flag = 0;
@@ -6383,7 +7253,7 @@ void HandleStandardLevelCameraScroll() {  // 00f6db
       if ((int16)(r0w - player_relative_position_needed_to_scroll_screen) >= 0)
         v7 = 2;
       uint16 r2w = r0w - camera_pos_for_scroll[v7 >> 1];
-      if ((r2w != 0 || !g_lunar_magic) && ((kHandleStandardLevelCameraScroll_DATA_00F6A3[v7 >> 1] ^ r2w) & 0x8000) != 0) {
+      if ((r2w != 0 || !LM_333) && ((kHandleStandardLevelCameraScroll_DATA_00F6A3[v7 >> 1] ^ r2w) & 0x8000) != 0) {
         r2w = HandleStandardLevelCameraScroll_00F8AB(r2w);
         uint16 v8 = mirror_current_layer1_xpos + r2w;
         if ((int16)v8 < 0)
@@ -6474,13 +7344,17 @@ void HandleStandardLevelCameraScroll_00F7F4(uint16 a) {  // 00f7f4
           flag_layer1_vert_scroll_level_setting != 1 && (v4 = flag_enable_vert_scroll) == 0) {
         flag_enable_vert_scroll = v4;
         if (!v4) {
-          if (g_lunar_magic) {
+          if (LM_333) {
             v7 = LmHook_HandleStandardLevelCameraScrollG(r2w, r4w);
             goto get_out;
           }
           v1 = 4;
         }
+#ifdef SMW_LM_NEWER  // a hack's BRA or NOPs at $00:F875 (lm_newer_ow.c, chunk "GTAB")
+      } else if (LmNewer_VScrollTest(flag_scroll_up_to_player)) {
+#else
       } else if (!flag_scroll_up_to_player) {
+#endif
         if (player_in_air_flag)
           return;
         ++*(uint16 *)&flag_scroll_up_to_player;
@@ -6621,6 +7495,10 @@ void Spr07B_GoalTape_TriggerGoalTape() {  // 00fa80
 }
 
 void Spr07B_GoalTape_LvlEndPowerUp(uint8 j) {  // 00fb00
+#ifdef SMW_UBERASM
+  if (HACK_SITE(0xFB00, &(HackRegs){ .y = j }))  // a hack's version of the routine (its own items)
+    return;
+#endif
   uint8 v1 = player_current_power_up;
   if (timer_star_power)
     v1 = 4;
@@ -6638,7 +7516,11 @@ LABEL_11:
     break;
   case 0x2D: v1 += 7; goto LABEL_10;
   }
+#ifdef SMW_RANDOMIZER
+  uint8 v3 = g_rando ? Rando_RomByte(0x00FADF + v1) : kSpr07B_GoalTape_DATA_00FADF[v1];  // removeCape/AllPowerups
+#else
   uint8 v3 = kSpr07B_GoalTape_DATA_00FADF[v1];
+#endif
   if (v3 == SMW_ROM_TABLE(kSpr07B_GoalTape_DATA_00FAFB, 5, player_current_item_box, 0xFAFB))
     v3 = 120;
   uint8 r15 = 0;
@@ -6822,8 +7704,16 @@ LABEL_5:
       if (!ext_spr_spriteid[v5]) {
         ext_spr_spriteid[v5] = 18;
         ext_spr_table1765[v5] = 8 * v5 + 0xf7;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+        // $00:FE26/FE35: the y's ADC adds the carry of 8 * v5 + 0xf7, the x's that of the y's
+        // high byte (issue 20261208-105726)
+        uint32 y = player_ypos + kSpawnPlayerWaterSplashAndBubbles_Bubble_YLo[v5] + (v5 >= 2);
+        SetHiLo(&ext_spr_ypos_hi[v5], &ext_spr_ypos_lo[v5], y);
+        SetHiLo(&ext_spr_xpos_hi[v5], &ext_spr_xpos_lo[v5], player_xpos + kSpawnPlayerWaterSplashAndBubbles_Bubble_XLo[v5] + (y >> 16));
+#else
         SetHiLo(&ext_spr_ypos_hi[v5], &ext_spr_ypos_lo[v5], player_ypos + kSpawnPlayerWaterSplashAndBubbles_Bubble_YLo[v5]);
         SetHiLo(&ext_spr_xpos_hi[v5], &ext_spr_xpos_lo[v5], player_xpos + kSpawnPlayerWaterSplashAndBubbles_Bubble_XLo[v5]);
+#endif
         ext_spr_decrementing_table176f[v5] = 0;
       }
     } while ((--v5 & 0x80) == 0);
@@ -6845,9 +7735,21 @@ void SpawnPlayerTurnAroundSmoke() {  // 00fe4a
 
 void SpawnPlayerTurnAroundSmoke_00FE72(uint8 j) {  // 00fe72
   smoke_spr_spriteid[j] = 3;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+  // $00:FE79/FE80/FE88: the ADCs add the carry before (1 after $00:FE63's CMP with Down held,
+  // else the caller's) and each other's (issue 20261208-105726)
+  uint8 c = (io_controller_hold1 & 4) ? 1 : g_turn_smoke_carry;
+  smoke_spr_xpos_lo[j] = player_xpos + 4 + c;
+  WIDE_SMOKE(j, player_xpos + 4 + c);
+  uint16 y = (uint8)player_ypos + 26 + ((uint8)player_xpos + 4 + c > 0xff);
+  if (player_riding_yoshi_flag)
+    y = (uint8)y + 16 + (y >> 8);
+  smoke_spr_ypos_lo[j] = y;
+#else
   smoke_spr_xpos_lo[j] = player_xpos + 4;
   WIDE_SMOKE(j, player_xpos + 4);
   smoke_spr_ypos_lo[j] = player_ypos + 26 + (player_riding_yoshi_flag ? 16 : 0);
+#endif
   smoke_spr_timer[j] = 19;
 }
 
@@ -6857,12 +7759,19 @@ void SpawnPlayerFireball() {  // 00fea8
     if (--v0 == 7)
       return;
   }
-  io_sound_ch3 = 6;
+  AMK_SFX(0xFEB5, io_sound_ch3, 6);
   timer_display_player_shoot_fireball_pose = 10;
   ext_spr_spriteid[v0] = 5;
+#ifdef SMW_RANDOMIZER
+  // addHammerSuit: the hammer's speeds ($00:FEC5, $00:FE94, JSR $FF97)
+  ext_spr_yspeed[v0] = g_rando ? Rando_RomByte(0x00FEC5) : 48;
+  uint8 dir = player_facing_direction;
+  ext_spr_xspeed[v0] = g_rando ? Rando_SpawnFireballXSpeed(dir) : kSpawnPlayerFireball_InitialXSpeed[dir];
+#else
   ext_spr_yspeed[v0] = 48;
   uint8 dir = player_facing_direction;
   ext_spr_xspeed[v0] = kSpawnPlayerFireball_InitialXSpeed[dir];
+#endif
   if (player_riding_yoshi_flag)
     dir += yoshi_ducking_flag ? 4 : 2;
   SetHiLo(&ext_spr_xpos_hi[v0], &ext_spr_xpos_lo[v0], player_xpos + PAIR16(kSpawnPlayerFireball_xhi[dir], kSpawnPlayerFireball_xlo[dir]));

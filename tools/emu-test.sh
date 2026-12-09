@@ -45,9 +45,13 @@
 #   (compare runs of both eyes; the core's own 3D output modes don't fit this harness).
 # CIA=1 runs the .cia's program (src/platform/3ds/build/smw3ds.cxi, the same file the
 #   .cia wraps; the emulator core can't install a .cia) instead of the .3dsx.
-# EMBEDDED=1 builds the game data (dist/romfs/) into the .3dsx/.cxi, as tools/stage-sd.sh
+# EMBEDDED=1 builds the game data (dist/romfs/) into the .3dsx/.cxi, as tools/stage-sd.sh --with-rom
 #   does, and puts no data files on the virtual SD card: tests that path (also CIA=1).
 #   Luigi's All-Stars look is then inside too if it exists (LUIGI_ASSETS=0 doesn't apply).
+# ASSETS=romfree runs the ROM-free build (tools/stage-sd.sh, the default): no RomFS, the
+#   original icon and banner, your ROM as smw.sfc on the virtual SD card and nothing else:
+#   the game converts it at start (assets_rom.c). Always the full intro (the fast start's
+#   state already holds the data). ASSETS=bps is the same (the patch it tested is gone).
 # EMU_OPTS="-o key=value ..." passes extra emulator options, e.g.
 #   EMU_OPTS="-o citra_cpu_clock_percentage=50"  (a slower CPU, to test frame skipping)
 # EMU_DRY_RUN=1 prints the build, settings and emulator arguments instead of running.
@@ -161,7 +165,11 @@ mkdir -p "$SD/3ds/smw3ds" "$RUN/system" "$OUT"
 DATA="$ROOT/dist/romfs"
 "$ROOT/tools/make-data.sh" --if-missing
 ROMFS_ARG=""
-if [ "${EMBEDDED:-0}" = 1 ]; then
+[ "${ASSETS:-dat}" != bps ] || ASSETS=romfree  # (until 1.1.0: the ROM + smw_assets.bps)
+if [ "${ASSETS:-dat}" = romfree ]; then
+  [ "${EMBEDDED:-0}" != 1 ] || { echo "ASSETS=romfree: not with EMBEDDED=1" >&2; exit 1; }
+  export ORIGINAL_ART=1
+elif [ "${EMBEDDED:-0}" = 1 ]; then
   [ "${LUIGI_ASSETS:-1}" != 0 ] || { echo "EMBEDDED=1: LUIGI_ASSETS=0 doesn't apply (the data is inside)" >&2; exit 1; }
   ROMFS_ARG="$DATA"
 fi
@@ -178,13 +186,22 @@ fi
 if [ "${NO_BUILD:-0}" != 1 ] && [ -z "${EMU_DRY_RUN:-}" ]; then
   ROMFS="$ROMFS_ARG" "$ROOT/tools/build-3ds.sh" -j"$(nproc)" "${BUILD_ARGS[@]}" > "$RUN/build.log" 2>&1 || { grep -E "error" "$RUN/build.log"; exit 1; }
 fi
-rm -f "$SD/3ds/smw3ds/smw_assets.dat" "$SD/3ds/smw3ds/luigi_assets.dat"
-[ -n "$ROMFS_ARG" ] || cp "$DATA/smw_assets.dat" "$SD/3ds/smw3ds/"
+rm -f "$SD/3ds/smw3ds/smw_assets.dat" "$SD/3ds/smw3ds/luigi_assets.dat" \
+  "$SD/3ds/smw3ds/smw_assets.bps" "$SD/3ds/smw3ds/smw.sfc"
+if [ "${ASSETS:-dat}" = romfree ]; then
+  cp "$("$ROOT/tools/make-data.sh" --find-rom)" "$SD/3ds/smw3ds/smw.sfc"
+elif [ -z "$ROMFS_ARG" ]; then
+  cp "$DATA/smw_assets.dat" "$SD/3ds/smw3ds/"
+fi
 # Luigi's All-Stars look (optional): LUIGI_ASSETS=0 runs without it.
 LUIGI_DAT="$DATA/luigi_assets.dat"
-LUIGI_ROWS=1  # GAME page rows above PLAY WITH MENU: PLAYER, and LUIGI LOOK if usable
+# GAME page rows above PLAY WITH MENU: PLAYER, LUIGI LOOK if usable, LUIGI ROM.
+LUIGI_ROWS=2
 if [ "${LUIGI_ASSETS:-1}" != 0 ] && [ -f "$LUIGI_DAT" ]; then
-  [ -n "$ROMFS_ARG" ] || cp "$LUIGI_DAT" "$SD/3ds/smw3ds/"
+  [ -n "$ROMFS_ARG" ] || [ "${ASSETS:-dat}" = romfree ] || cp "$LUIGI_DAT" "$SD/3ds/smw3ds/"
+  LUIGI_ROWS=3
+fi
+if [ "${ASSETS:-dat}" = romfree ]; then  # a shared build has no luigi_assets.dat inside
   LUIGI_ROWS=2
 fi
 # libctru's ndspInit wants sdmc:/3ds/dspfirm.cdc. Azahar's HLE audio doesn't run the
@@ -262,6 +279,7 @@ esac
 SAVE_AT=2430 LOAD_AT=180 CHECK_AFTER=20
 FAST=0
 if [ "${FULL_INTRO:-0}" != 1 ] && [ "$SCEN_FULL_INTRO" != 1 ] && [ "${KEEP_SAVES:-0}" != 1 ] &&
+   [ "${ASSETS:-dat}" = dat ] &&
    [ "${COMPARE:-0}" != 1 ] && [ -z "${TEST_OW:-}" ] && [[ " ${ARGS[*]} " == *" start:420-424 "* ]]; then
   FAST=1
 fi
@@ -272,7 +290,7 @@ if [ "$FAST" = 1 ]; then
   # Each level gets a state of its own; plain builds share one.
   STATE_LEVEL="$(printf '%s\n' "${BUILD_ARGS[@]}" | sed -n 's/^TEST_LEVEL=//p' | tail -n 1)"
   STATE_LEVEL="${RUN_LEVEL:-$STATE_LEVEL}"
-  STATE_KEY="$( { echo "$SAVE_AT $CHECK_AFTER $PLAYER $LUIGI_ROWS ${INTRO[*]:0:10} level=$STATE_LEVEL"
+  STATE_KEY="$( { echo "$SAVE_AT $CHECK_AFTER $PLAYER $((LUIGI_ROWS - 1)) ${INTRO[*]:0:10} level=$STATE_LEVEL"
                   cd "$ROOT" && cat src/snes/*.[ch] src/common_rtl.[ch] src/smw_rtl.[ch] \
                     src/smw_spc_player.c src/platform/3ds/states_3ds.c src/platform/3ds/Makefile \
                     tools/emu/fast_start.py; } | sha1sum | cut -c1-16)"

@@ -86,6 +86,24 @@ static uint8_t cart_readLorom(Cart* cart, uint8_t bank, uint16_t adr) {
 #ifdef SNES_EMULATE_OPEN_BUS
   return cart->snes->openBus;  // nothing mapped here: open bus (see snes_cpuRead)
 #endif
+#ifdef SMW_LM_OLD
+  // Compare mode, the ROM side: a hack's code read where nothing is mapped (drmario, $00:4022)
+  if (cart->snes->runningWhichVersion == 1)
+    return cart->snes->openBus;
+#endif
+#ifdef SMW_UBERASM
+  // A hack's UberASM code (smw_uberasm.c) read where nothing is mapped: open bus.
+  extern bool g_uber_running;
+  if (g_uber_running)
+    return cart->snes->openBus;
+#endif
+#ifdef SMW_AMK
+  // A ROM hack's 65816 code run for AddmusicK (smw_amk.c) read where nothing is mapped (jump
+  // 2.32's, $0F:4B57): open bus, as on the console, instead of ending the game.
+  extern bool g_apu_catchup_by_cpu;
+  if (g_apu_catchup_by_cpu)
+    return cart->snes->openBus;
+#endif
   printf("While trying to read from 0x%x\n", bank << 16 | adr);
   DumpCpuHistory();
   Die("The game crashed in cart_readLorom");

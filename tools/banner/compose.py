@@ -2,7 +2,7 @@
 """Makes the .cia banner (256x128) and icon (48x48, 24x24) from the PPU dumps written by
 tools/banner/capture.sh, i.e. from the game's own graphics on your ROM.
 
-  compose.py all            -> banner, icon and sound below (used by tools/stage-sd.sh)
+  compose.py all            -> banner, icon and sound below (used by tools/stage-sd.sh --with-rom)
   compose.py banner         -> .tools/banner/banner.png (transparent background)
   compose.py icon           -> .tools/banner/icon.png (48x48) and icon24.png (24x24)
   compose.py sound          -> .tools/banner/sound.wav: the coin sound ("Nintendo Presents")

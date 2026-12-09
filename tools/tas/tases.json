@@ -1,0 +1,238 @@
+[
+ {
+  "id": "smw-1945M",
+  "movie": "smw/1945M/masterjun-supermarioworld.smv",
+  "url": "https://tasvideos.org/1945M",
+  "emulator": "Snes9x 1.43 (SMV v1)",
+  "hack": "usa",
+  "goal": "credits",
+  "category": "game end glitch, 2:36 (obsolete)",
+  "core": "snes9x-143-v17/snes9x143_libretro.so",
+  "input_offset": -1
+ },
+ {
+  "id": "smw-1944M",
+  "movie": "smw/1944M/bahametekaizoman666misterpangaeapanga-supermarioworld.smv",
+  "url": "https://tasvideos.org/1944M",
+  "emulator": "Snes9x 1.43 v17",
+  "hack": "usa",
+  "goal": "credits",
+  "category": "warps, 9:57 (obsolete)",
+  "core": "snes9x-143-v17/snes9x143_libretro.so",
+  "input_offset": -1,
+  "core_options": {
+   "s9x143_controllers": "1f"
+  }
+ },
+ {
+  "id": "smw-2307M",
+  "movie": "smw/2307M/bahamete,kaizoman666,masterjun-supermarioworld-96exit.smv",
+  "url": "https://tasvideos.org/2307M",
+  "emulator": "Snes9x 1.43 v17",
+  "hack": "usa",
+  "goal": "credits",
+  "category": "96 exits, 1:14:37",
+  "core": "snes9x-143-v17/snes9x143_libretro.so",
+  "input_offset": -1
+ },
+ {
+  "id": "smw-4144M",
+  "movie": "smw/4144M/brunovisnadi-smw-warps.lsmv",
+  "url": "https://tasvideos.org/4144M",
+  "emulator": "lsnes rr2-beta23, bsnes v085 compatibility",
+  "hack": "usa",
+  "goal": "credits",
+  "category": "warps, 9:54",
+  "core": "bsnes_v085_compat"
+ },
+ {
+  "id": "smw-4252S",
+  "movie": "smw/4252S/totally-11exits.lsmv",
+  "url": "https://tasvideos.org/4252S",
+  "emulator": "lsnes rr2-beta18, bsnes v085 compatibility",
+  "hack": "usa",
+  "goal": "credits",
+  "category": "11 exits (rejected submission)",
+  "core": "bsnes_v085_compat",
+  "multitap": "12"
+ },
+ {
+  "id": "smw-6494M",
+  "movie": "smw/6494M/oddboo-supermarioworld-unintendedexits.bk2",
+  "url": "https://tasvideos.org/6494M",
+  "emulator": "BizHawk 2.6.1, BSNES (libsnes, RandomizedInitialState)",
+  "hack": "usa",
+  "goal": "credits",
+  "category": "unintended exits",
+  "core": "bizhawk_libsnes_v087/bizhawk_libsnes_libretro.so",
+  "core_env": {
+   "BIZ_RANDOM": "1"
+  }
+ },
+ {
+  "id": "smw-6738M",
+  "movie": "smw/6738M/sgmultimakerz,brunovisnadi-smw-96exitslunardragon.bk2",
+  "url": "https://tasvideos.org/6738M",
+  "emulator": "BizHawk 2.9.1, BSNESv115+",
+  "hack": "usa",
+  "goal": "credits",
+  "category": "96 exits, Lunar Dragon",
+  "core": "bizhawk_bsnes115_291/bizhawk_bsnes115_libretro.so",
+  "clock": 1495889068000000,
+  "core_env": {
+   "BSNES_ENTROPY": "1",
+   "BSNES_RIGHT": "0"
+  }
+ },
+ {
+  "id": "smw-3989M",
+  "movie": "smw/3989M/doomsday31415_brunovisnadi_masterjun-smw-geg.lsmv",
+  "url": "https://tasvideos.org/3989M",
+  "emulator": "lsnes rr2-beta23, bsnes v085, multitap16 on both ports",
+  "hack": "usa",
+  "goal": "credits",
+  "category": "game end glitch 0:41 (arbitrary code execution)",
+  "core": "bsnes_v085_compat",
+  "multitap": "12",
+  "core_env": {
+   "BSNES_ALT_POLL_TIMINGS": "1"
+  },
+  "ref_only": "arbitrary code execution: the game runs code the 8 multitap pads (16-button) write; the port has no 65816 to run it on"
+ },
+ {
+  "id": "itemabuse3-xhf01x",
+  "movie": "itemabuse3/xhf01x/Item Abuse 3 v1.0.bk2",
+  "url": "https://bin.smwcentral.net/u/23118/Item%2BAbuse%2B3%2Bv1.0.bk2",
+  "emulator": "BizHawk 2.2.2, BSNES (libsnes, bsnes v087)",
+  "hack": "10907-itemabuse3",
+  "goal": "credits",
+  "category": "[TAS] Item Abuse 3 in 5:58.93 by xHF01x (YouTube VXZ54MGWgN0)",
+  "core": "bizhawk_libsnes_v087/bizhawk_libsnes_libretro.so"
+ },
+ {
+  "id": "itemabuse3-dacin21",
+  "movie": "itemabuse3/dacin21/Item Abuse 3 v1.0 TAS dacin21.bk2",
+  "url": "https://www.youtube.com/watch?v=CGEqSpYJp3k",
+  "emulator": "BizHawk 2.3.1, BSNES (libsnes, bsnes v087)",
+  "hack": "10907-itemabuse3",
+  "goal": "credits",
+  "category": "[TAS] Item Abuse 3 in 3:18.41 by dacin21 (YouTube CGEqSpYJp3k)",
+  "core": "bizhawk_libsnes_v087/bizhawk_libsnes_libretro.so"
+ },
+ {
+  "id": "itemabuse3-panga",
+  "movie": "itemabuse3/pangaeapanga/Item Abuse 3.smv",
+  "url": "https://www.smwcentral.net/?p=section&a=details&id=10907",
+  "emulator": "Snes9x 1.43 (SMV v1)",
+  "hack": "10907-itemabuse3",
+  "goal": "credits",
+  "category": "PangaeaPanga's TAS (in the hack's SMW Central zip; TASBot played it at GDQx 2018)",
+  "rom_file": "../hacks/survey/10907-itemabuse3/hack.sfc",
+  "dat_file": "../hacks/survey/10907-itemabuse3/hack.dat",
+  "rom_note": "made on a pre-release build (the movie names CRC32 88830f2b; v1.0, the survey's hack.sfc, is 21ad1c2d); it reaches the credits on v1.0, so it runs there, as supporting evidence only (rom_file: not the movie's own ROM)",
+  "core": "snes9x-143-v17/snes9x143_libretro.so",
+  "input_offset": -1
+ },
+ {
+  "id": "kaizo1-3648S",
+  "movie": "kaizo1/3648S/TASvideos. Kaizo Mario World [!] in 11.52.02  by Amaraticando & Gbreezesunset.smv",
+  "url": "https://tasvideos.org/3648S",
+  "emulator": "Snes9x 1.43",
+  "hack": "16059-kaizo1",
+  "goal": "credits",
+  "rom_file": "kaizo1/kaizo1-jp.sfc",
+  "dat_file": "kaizo1/kaizo1-jp.dat",
+  "category": "any% (cancelled submission)",
+  "rom_note": "the Japanese patch (patch/Kaizo_Mario.bps): the movies were made on it, the survey folder has the English one",
+  "core": "snes9x-143-v17/snes9x143_libretro.so",
+  "input_offset": -1
+ },
+ {
+  "id": "kaizo1-uf852367",
+  "movie": "kaizo1/KaizoMarioWorld-100pct-16.56.776-Amaraticando.lsmv",
+  "url": "https://tasvideos.org/UserFiles/Info/36393053340852367",
+  "emulator": "lsnes rr1, bsnes v085 compatibility",
+  "hack": "16059-kaizo1",
+  "goal": "credits",
+  "rom_file": "kaizo1/kaizo1-jp.sfc",
+  "dat_file": "kaizo1/kaizo1-jp.dat",
+  "category": "100% (userfile)",
+  "rom_note": "the Japanese patch (patch/Kaizo_Mario.bps): the movies were made on it, the survey folder has the English one",
+  "core": "bsnes_v085_compat",
+  "core_env": {
+   "BSNES_ALT_POLL_TIMINGS": "1"
+  }
+ },
+ {
+  "id": "kaizo1-4294S",
+  "movie": "kaizo1/4294S/KMW - all exits.lsmv",
+  "url": "https://tasvideos.org/4294S",
+  "emulator": "lsnes rr1-delta18epsilon3, bsnes v085 compatibility",
+  "hack": "16059-kaizo1",
+  "goal": "credits",
+  "rom_file": "kaizo1/kaizo1-jp.sfc",
+  "dat_file": "kaizo1/kaizo1-jp.dat",
+  "category": "all exits (rejected submission)",
+  "rom_note": "the Japanese patch (patch/Kaizo_Mario.bps): the movies were made on it, the survey folder has the English one",
+  "core": "bsnes_v085_compat"
+ },
+ {
+  "id": "kaizo2-6292M",
+  "movie": "kaizo2/6292M/kaizoman666_thefinalboss726_fethy75-kaizomarioworld2.smv",
+  "url": "https://tasvideos.org/6292M",
+  "emulator": "Snes9x 1.43 v17",
+  "hack": "16058-kaizo2",
+  "goal": "credits",
+  "rom_file": "kaizo2/kaizo2-jp.sfc",
+  "dat_file": "kaizo2/kaizo2-jp.dat",
+  "category": "any%",
+  "rom_note": "the Japanese patch (patch/Kaizo_Mario_2.bps): the movies were made on it, the survey folder has the English one; the movie names CRC 309433C3 (a 2010 IPS build), TASVideos' sync notes say this BPS build (sha1 531d583e...) syncs",
+  "rom_sha1": "531d583e94fc81d9364ba8da9a65c4c34f6c0751",
+  "core": "snes9x-143-v17/snes9x143_libretro.so",
+  "input_offset": -1
+ },
+ {
+  "id": "kaizo3-2317M",
+  "movie": "kaizo3/2317M/ismmister1-kaizomarioworld3.smv",
+  "url": "https://tasvideos.org/2317M",
+  "emulator": "Snes9x 1.43 v17",
+  "hack": "16060-kaizo3",
+  "goal": "credits",
+  "rom_file": "kaizo3/kaizo3-jp.sfc",
+  "dat_file": "kaizo3/kaizo3-jp.dat",
+  "category": "any%",
+  "rom_note": "the Japanese patch (patch/Kaizo_Mario_3.bps): the movies were made on it, the survey folder has the English one",
+  "core": "snes9x-143-v17/snes9x143_libretro.so",
+  "input_offset": -1,
+  "core_options": {
+   "s9x143_sync": "77"
+  }
+ },
+ {
+  "id": "kaizo3-uf081025",
+  "movie": "kaizo3/kaizo-mario-world-tas-ism-mister.lsmv",
+  "url": "https://tasvideos.org/UserFiles/Info/44570109917081025",
+  "emulator": "lsnes rr1, bsnes v085 compatibility",
+  "hack": "16060-kaizo3",
+  "goal": "credits",
+  "rom_file": "kaizo3/kaizo3-jp.sfc",
+  "dat_file": "kaizo3/kaizo3-jp.dat",
+  "category": "any% (2317M converted to lsnes, userfile)",
+  "rom_note": "the Japanese patch (patch/Kaizo_Mario_3.bps): the movies were made on it, the survey folder has the English one",
+  "core": "bsnes_v085_compat"
+ },
+ {
+  "id": "windows-4863S",
+  "movie": "windows/4863S/Super Windows World.bk2",
+  "url": "https://tasvideos.org/4863S",
+  "emulator": "BizHawk 1.11.1, BSNES compatibility",
+  "hack": "10412-windows",
+  "goal": "end",
+  "category": "main levels only (cancelled submission)",
+  "core": "bizhawk_libsnes_v087/bizhawk_libsnes_libretro.so",
+  "core_env": {
+   "BIZ_RANDOM": "1"
+  },
+  "goal_note": "the movie ends on the overworld after the last level (the submission: main levels, no credits)"
+ }
+]

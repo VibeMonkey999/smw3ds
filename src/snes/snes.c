@@ -25,12 +25,175 @@ static const double apuCyclesPerMaster = (32040 * 32) / (1364 * 262 * 60.0);
 static uint8_t snes_readReg(Snes* snes, uint16_t adr);
 static void snes_writeReg(Snes* snes, uint16_t adr, uint8_t val);
 
+#ifdef DMA_FAST
+// DMA_FAST (with SMW_UBERASM: the 3DS, the hack survey's runner): a general-purpose DMA
+// ($420B: a hack's code, the C game's WriteReg) in one loop over its channels' bytes
+// instead of `while (dma_cycle(dma)) {}`, which took 4 calls per byte for its timer: the
+// same reads and writes in the same order (channel 0 first, each to its end), the same
+// channel registers after each byte, the same end state (both timers 0: their steps are
+// even, an odd one would never end there either; dmaBusy false). Reads of WRAM and LoROM
+// ROM straight from the arrays (snes_read reads the same bytes; I/O through it), and a
+// mode-1 transfer to $2118/$2119 with VMAIN's increment on the high byte and no remapping
+// writes each pair of bytes as one VRAM word (ppu_write's two writes do exactly that).
+// DMA_FAST_OFF: not built; g_dma_fast_off (smw.ini [Menu] DmaFast = off, or SMW_DMA_FAST=0
+// in the environment, PC tools): the per-cycle loop (A/B checks).
+bool g_dma_fast_off;
+extern bool g_fail;
+
+static const uint8_t kDmaFastOffsets[8][4] = {
+  {0, 0, 0, 0}, {0, 1, 0, 1}, {0, 0, 0, 0}, {0, 0, 1, 1},
+  {0, 1, 2, 3}, {0, 1, 0, 1}, {0, 0, 0, 0}, {0, 0, 1, 1}
+};
+
+// The A-bus byte at bank:adr when snes_read would only read memory there (WRAM, the
+// low-RAM mirror, LoROM ROM), else -1.
+static inline int snes_dmaPlainRead(Snes *snes, uint8_t bank, uint16_t adr) {
+  if ((bank & 0xfe) == 0x7e)
+    return snes->ram[(bank & 1) << 16 | adr];
+  bool sys = bank < 0x40 || (bank >= 0x80 && bank < 0xc0);
+  if (sys && adr < 0x2000)
+    return snes->ram[adr];
+  Cart *cart = snes->cart;
+  if (cart->type == 1 && cart->rom && (adr >= 0x8000 || ((bank & 0x7f) >= 0x40 && (bank & 0x7f) < 0x70)))
+    return cart->rom[(((bank & 0x7f) << 15) | (adr & 0x7fff)) & (cart->romSize - 1)];
+  return -1;
+}
+
+static void snes_runDmaFast(Snes *snes) {
+  Dma *dma = snes->dma;
+  if (dma->dmaTimer & 1) {  // (never)
+    while (dma_cycle(dma)) {}
+    return;
+  }
+  while (dma->hdmaTimer > 0)
+    dma->hdmaTimer -= 2;
+  if (!dma->dmaBusy)
+    return;
+  Ppu *ppu = g_ppu;
+  for (int i = 0; i < 8; i++) {
+    DmaChannel *ch = &dma->channel[i];
+    if (!ch->dmaActive)
+      continue;
+    do {
+      if (!ch->fromB && (ch->aBank & 0x80) && !(ch->aAdr & 0x8000) && !g_fail) {
+        printf("Warning! DMA from addr 0x%x\n", ch->aBank << 16 | ch->aAdr);
+        g_fail = true;
+      }
+      if (ch->mode == 1 && !(ch->offIndex & 1) && ch->bAdr == 0x18 && !ch->fromB && !ch->fixed &&
+          ch->size != 1 && ppu->vramRemapMode == 0 && ppu->vramIncrementOnHigh) {
+        // a VRAM word: $2118 (no increment), then $2119 (VMAIN's increment)
+        int lo = snes_dmaPlainRead(snes, ch->aBank, ch->aAdr);
+        int hi = lo < 0 ? -1 : snes_dmaPlainRead(snes, ch->aBank, (uint16_t)(ch->aAdr + (ch->decrement ? -1 : 1)));
+        if (hi >= 0 && !(ch->aBank & 0x80 && !((uint16_t)(ch->aAdr + (ch->decrement ? -1 : 1)) & 0x8000) && !g_fail)) {
+          uint16_t vramAdr = ppu->vramPointer;
+          ppu->vram[vramAdr & 0x7fff] = (uint16_t)(lo | hi << 8);
+#ifdef PPU_VRAM_DIRTY
+          PpuVramDirty(vramAdr);
+#endif
+          ppu->vramPointer += ppu->vramIncrement;
+          ch->aAdr += ch->decrement ? -2 : 2;
+          ch->size -= 2;  // (not 1: 0 is 0x10000 bytes)
+          ch->offIndex = (ch->offIndex + 2) & 3;
+          continue;
+        }
+      }
+      uint8_t bAdr = ch->bAdr + kDmaFastOffsets[ch->mode][ch->offIndex++];
+      if (ch->fromB) {
+        snes_write(snes, (ch->aBank << 16) | ch->aAdr, snes_readBBus(snes, bAdr));
+      } else {
+        int v = snes_dmaPlainRead(snes, ch->aBank, ch->aAdr);
+        snes_writeBBus(snes, bAdr, v >= 0 ? (uint8_t)v : snes_read(snes, (ch->aBank << 16) | ch->aAdr));
+      }
+      ch->offIndex &= 3;
+      if (!ch->fixed)
+        ch->aAdr += ch->decrement ? -1 : 1;
+      ch->size--;
+    } while (ch->size != 0);
+    ch->offIndex = 0;
+    ch->dmaActive = false;
+  }
+  dma->dmaTimer = 0;
+  dma->dmaBusy = false;
+}
+
+#ifdef DMA_FAST_CHECK
+// PC check builds (EXTRA_FLAGS=-DDMA_FAST_CHECK tools/hack-survey/build.sh): each DMA both
+// ways from the same state, compared (WRAM, the PPU with VRAM/CGRAM/OAM and its dirty bits,
+// the DMA unit); DMAs to the APU ports or from the B bus (side effects outside these) only
+// the fast way. Counts printed at exit.
+static uint64_t g_dfc_runs, g_dfc_bytes, g_dfc_bad, g_dfc_skipped;
+static void snes_dfcPrint(void) {
+  fprintf(stderr, "[dma-fast-check] %llu DMAs compared (%llu bytes), %llu differ, %llu not compared\n",
+          (unsigned long long)g_dfc_runs, (unsigned long long)g_dfc_bytes, (unsigned long long)g_dfc_bad,
+          (unsigned long long)g_dfc_skipped);
+}
+static void snes_checkDmaFast(Snes *snes) {
+  static bool init;
+  static uint8_t *ram_a;
+  static Ppu ppu_a;
+  static Dma dma_a;
+  static uint32_t dirty_a[0x8000 / 8 / 32];
+  if (!init)
+    init = true, atexit(snes_dfcPrint), ram_a = malloc(0x20000);
+  bool plain = true;
+  uint32_t bytes = 0;
+  for (int i = 0; i < 8; i++) {
+    DmaChannel *ch = &snes->dma->channel[i];
+    if (ch->dmaActive) {
+      plain &= !ch->fromB && (uint8_t)(ch->bAdr + 3) < 0x40;
+      bytes += ch->size ? ch->size : 0x10000;
+    }
+  }
+  if (!plain) {
+    g_dfc_skipped++;
+    snes_runDmaFast(snes);
+    return;
+  }
+  Dma dma0 = *snes->dma;
+  Ppu ppu0 = *g_ppu;
+  bool fail0 = g_fail;
+#ifdef PPU_VRAM_DIRTY
+  uint32_t dirty0[0x8000 / 8 / 32];
+  memcpy(dirty0, g_ppu_vram_dirty, sizeof(dirty0));
+#endif
+  memcpy(ram_a, snes->ram, 0x20000);
+  while (dma_cycle(snes->dma)) {}  // the per-cycle loop: result A
+  bool fail_a = g_fail;
+  dma_a = *snes->dma, ppu_a = *g_ppu;
+#ifdef PPU_VRAM_DIRTY
+  memcpy(dirty_a, g_ppu_vram_dirty, sizeof(dirty_a));
+  memcpy(g_ppu_vram_dirty, dirty0, sizeof(dirty0));
+#endif
+  uint8_t *t = ram_a;  // (A's RAM kept, the state before back)
+  ram_a = malloc(0x20000);
+  memcpy(ram_a, snes->ram, 0x20000);
+  memcpy(snes->ram, t, 0x20000);
+  free(t);
+  *snes->dma = dma0, *g_ppu = ppu0, g_fail = fail0;
+  snes_runDmaFast(snes);  // result B
+  bool same = g_fail == fail_a && !memcmp(&dma_a, snes->dma, sizeof(Dma)) && !memcmp(&ppu_a, g_ppu, sizeof(Ppu)) &&
+              !memcmp(ram_a, snes->ram, 0x20000);
+#ifdef PPU_VRAM_DIRTY
+  same &= !memcmp(dirty_a, g_ppu_vram_dirty, sizeof(dirty_a));
+#endif
+  g_dfc_runs++, g_dfc_bytes += bytes;
+  if (!same && g_dfc_bad++ < 20)
+    fprintf(stderr, "[dma-fast-check] DMA %llu differs\n", (unsigned long long)g_dfc_runs);
+}
+#endif
+#endif
+
 Snes* snes_init(uint8_t *ram) {
   Snes* snes = malloc(sizeof(Snes));
   snes->ram = ram;
   snes->debug_cycles = false;
   snes->debug_apu_cycles = false;
   snes->runningWhichVersion = 0;
+#ifdef DMA_FAST
+  const char *dma_env = getenv("SMW_DMA_FAST");  // PC tools: SMW_DMA_FAST=0, the per-cycle loop (A/B)
+  if (dma_env && *dma_env == '0')
+    g_dma_fast_off = true;
+#endif
 
   snes->cpu = cpu_init(snes, 0);
   snes->apu = apu_init();
@@ -196,20 +359,75 @@ void snes_catchupApu(Snes* snes) {
 
   int catchupCycles = (int) snes->apuCatchupCycles;
 
+#if defined(SMW_AMK) && !defined(AMK_APU_REFERENCE)
+  // AddmusicK hacks' song uploads (smw_amk.c): the same as the loop below, for less work.
+  spc_runApuCycles(snes->apu->spc, catchupCycles);
+#else
   for(int i = 0; i < catchupCycles; i++) {
     apu_cycle(snes->apu);
   }
+#endif
   snes->apuCatchupCycles -= (double) catchupCycles;
 }
 
+#ifdef SMW_AMK
+// smw_amk.c runs a hack's 65816 code against the real SPC700 and adds the APU cycles for
+// each instruction itself, so the APU keeps the SNES's pace through tight handshakes (the
+// fixed 32 cycles per port read let the SPC700 answer and move on between two polls).
+bool g_apu_catchup_by_cpu;
+// A hack's NMI sound code (smw_amk.c, Amk_NmiSound) outside an upload: its port reads see
+// what the SPC700 on the audio thread wrote last (the C game's RtlApuReadReg does the same).
+bool g_apu_live_port_reads;
+#endif
+
+#ifdef SMW_UBERASM
+extern bool g_uber_running;  // smw_uberasm.c: a hack's UberASM code runs
+uint8_t Uber_ApuRead(int port);  // its APU port reads and writes (an SPC700 upload)
+bool Uber_ApuWrite(int port, uint8_t val);
+#endif
+
+#ifdef SMW_LM_OLD
+uint32_t g_hvbjoy_reads;  // (the ROM alone, smw_cpu_infra.c: reads of $4212)
+// The ROM alone: gives the SPC700 the time it's owed before a port access (smw_cpu_infra.c).
+void (*g_apu_port_access)(Snes *snes);
+#endif
+
 uint8_t snes_readBBus(Snes* snes, uint8_t adr) {
+#ifdef SMW_UBERASM
+  // A hack's code that reads a write-only PPU register (mimdr's overworld init reads
+  // $2111 with a 16-bit index) gets open bus, as on the console, instead of an assert.
+  if (adr < 0x34 && g_uber_running)
+    return snes->openBus;
+#endif
+#ifdef SMW_LM_OLD
+  // Compare mode, the ROM side: the same for a hack's ROM code, and for B-bus addresses
+  // nothing answers ($2184+): 7 Golden Statues' custom block code reads [$13],y, the frame
+  // counters as a pointer, i.e. $00:21xx now and then (on the console open bus too).
+  if ((adr < 0x34 || adr >= 0x84) && snes->runningWhichVersion == 1)
+    return snes->openBus;
+#endif
   if(adr < 0x40) {
     return ppu_read(g_ppu, adr);
   }
   if(adr < 0x80) {
 //    assert(0);
+#ifdef SMW_LM_OLD
+    if (g_apu_port_access)
+      g_apu_port_access(snes);
+#endif
+#ifdef SMW_UBERASM
+    if (g_uber_running && !g_is_uploading_apu)
+      return Uber_ApuRead(adr & 3);
+#endif
     if (!g_is_uploading_apu)
+#ifdef SMW_AMK
+      return g_apu_live_port_reads ? snes->apu->outPorts[adr & 0x3] : 0;
+#else
       return 0;
+#endif
+#ifdef SMW_AMK
+    if (!g_apu_catchup_by_cpu)
+#endif
     snes->apuCatchupCycles = 32;
     snes_catchupApu(snes); // catch up the apu before reading
     return snes->apu->outPorts[adr & 0x3];
@@ -220,6 +438,10 @@ uint8_t snes_readBBus(Snes* snes, uint8_t adr) {
     return ret;
   }
 
+#ifdef SMW_UBERASM
+  if (g_uber_running)
+    return snes->openBus;
+#endif
 #ifndef SNES_EMULATE_OPEN_BUS
   assert(0);
 #endif
@@ -232,6 +454,14 @@ void snes_writeBBus(Snes* snes, uint8_t adr, uint8_t val) {
     return;
   }
   if(adr < 0x80) {
+#ifdef SMW_LM_OLD
+    if (g_apu_port_access)
+      g_apu_port_access(snes);
+#endif
+#ifdef SMW_UBERASM
+    if (g_uber_running && !g_is_uploading_apu && Uber_ApuWrite(adr & 3, val))
+      return;
+#endif
     RtlApuWrite(0x2100 + adr, val);
     return;
   }
@@ -278,6 +508,9 @@ static uint8_t snes_readReg(Snes* snes, uint16_t adr) {
       return val | (snes->openBus & 0x7f);
     }
     case 0x4212: {
+#ifdef SMW_LM_OLD
+      g_hvbjoy_reads++;  // (the ROM alone, smw_cpu_infra.c: a vblank wait ends a frame)
+#endif
       uint8_t val = (snes->autoJoyTimer > 0);
       val |= (snes->hPos >= 1024) << 6;
       val |= snes->inVblank << 7;
@@ -389,6 +622,18 @@ static void snes_writeReg(Snes* snes, uint16_t adr, uint8_t val) {
                snes->ppu->vramPointer, snes->dma->channel[1].size, data);
       }
       dma_startDma(snes->dma, val, false);
+#ifdef DMA_FAST
+#ifdef DMA_FAST_CHECK
+      if (!g_dma_fast_off) {
+        snes_checkDmaFast(snes);
+        break;
+      }
+#endif
+      if (!g_dma_fast_off) {
+        snes_runDmaFast(snes);
+        break;
+      }
+#endif
       while (dma_cycle(snes->dma)) {}
       break;
     }

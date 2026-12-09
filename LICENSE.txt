@@ -21,3 +21,23 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+Exceptions
+----------
+
+The MIT License above does not cover these files, which are translations into C of
+AddmusicK's code:
+
+  src/smw_amk_drv_108.c   (AddmusicK 1.0.5-1.0.8's SPC700 sound engine)
+  src/smw_amk_drv_109.c   (AddMusicKFF 1.0.9-1.0.11's SPC700 sound engine)
+  src/smw_amk_c.c         (AddmusicK's 65816 sound routines)
+
+AddmusicK is by Kipernal; AddMusicKFF by KungFuFurby and others (KevinM, Vitor Vilela,
+HertzDevil and the other AddmusicK contributors); it is based on loveemu labo's disassembly
+of the N-SPC engine (itself based on C.Bongo's). AddmusicK has no formal license. These
+files are distributed on the terms its community practises: free, non-commercial use and
+redistribution only, with the credit above kept and the source code available. Commercial
+use of these files is not permitted. The files can be left out of a build (the port then
+runs the AddmusicK code inside the user's own ROM hack instead), and they will be removed
+if an AddmusicK author objects.

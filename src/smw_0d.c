@@ -2,6 +2,19 @@
 #include "funcs.h"
 #include "smw_rtl.h"
 #include "variables.h"
+#include "smw_randomizer.h"
+#include "smw_uberasm.h"
+#include "lm_newer_ow.h"  // LmGamePatch: a hack's own code (SMW_LM_NEWER)
+#include "lm_old.h"  // kLmOld_GameObjCrossing: Lunar Magic before 3.00 (SMW_LM_OLD)
+
+// The item memory byte the coin, 1-up and dragon coin objects read ($0D:A62B, $0D:A916,
+// $0D:B318, $0D:B384); with a hack's item memory setting 3 fix (chunk "GPAT"), 0 for
+// setting 3 (nothing collected).
+#ifdef SMW_LM_NEWER
+#define ITEM_MEMORY_READ(r8, r14) (misc_item_memory_setting == 3 && (LmGamePatch(NULL) & kLmGamePatch_ItemMemory3Fix) ? 0 : (g_ram + (r8))[r14])
+#else
+#define ITEM_MEMORY_READ(r8, r14) ((g_ram + (r8))[r14])
+#endif
 
 void (*kProcessExtendedObjects_ExtendedObjectPtrs[256])(uint8 k) = {
     &ExtObj00_ScreenExit,
@@ -767,11 +780,21 @@ static const uint8 kGhostObj31_WoodCrate_RightEdgeTiles[2] = { 0x64, 0x6a,  };
 static const uint8 kGhostObj2E_HorizontalLineOfSpikes_Tiles[1] = { 0x59,  };
 
 void ProcessExtendedObjects() {  // 0da100
+#if defined(SMW_LM_OLD) || defined(SMW_FIX_UPSTREAM_BUGS)
+  // Lunar Magic's own objects 1-3 in the table at $0D:A10F (2.52+: 2; 3.00+: 1-3; lm.c)
+  if (g_lunar_magic && Lm_ExtendedObject(blocks_size_or_type))
+    return;
+#endif
   FuncU8 *p = kProcessExtendedObjects_ExtendedObjectPtrs[blocks_size_or_type];
   if (p)
     p(blocks_size_or_type);
+#ifdef SMW_LM_HARDENING
+  else
+    ;  // an object the game doesn't have (the SNES would jump to $00:0000): left out
+#else
   else
     Unreachable();
+#endif
 }
 
 void ProcessStandardAndTilesetSpecificObjects() {  // 0da415
@@ -789,6 +812,10 @@ void ExtObj00_ScreenExit(uint8 k) {  // 0da512
   if (g_lunar_magic) {
     misc_subscreen_exit_properties[v2] = loadlvl_R11 & 0xf;
     flag_use_secondary_entrance = (loadlvl_R11 >> 1) & 1;
+#ifdef SMW_RANDOMIZER
+  } else if (RANDO_ON && g_rando_level.wush) {  // $0D:A531: the whole byte, per screen
+    misc_subscreen_exit_properties[v2] = loadlvl_R11;
+#endif
   } else {
     misc_subscreen_exit_properties[v2] = loadlvl_R11 & 1;
     flag_use_secondary_entrance = loadlvl_R11 >> 1;
@@ -832,7 +859,7 @@ void ExtObjXX_Generic1TileObject_0DA57F(uint8 k, uint8 a) {  // 0da57f
       r14 |= 2;
     if ((v4 & 8) != 0)
       r14 |= 1;
-    if (kBitTable_Bank0D[blocks_sub_scr_pos & 7] & (g_ram + r8)[r14]) {
+    if (kBitTable_Bank0D[blocks_sub_scr_pos & 7] & ITEM_MEMORY_READ(r8, r14)) {
       if (v5 == 7)
         return;
       SetMap16HighByteForCurrentObject_Page01(v4);
@@ -865,7 +892,12 @@ void ExtObjXX_PurpleTriangle(uint8 k) {  // 0da673
 }
 
 void ExtObj46_MidwayBar(uint8 k) {  // 0da68e
+#ifdef SMW_UBERASM
+  int draw = Uber_MidwayBar();  // a hack's code at $0DA691 (the Retry System's checkpoints)
+  if (draw >= 0 ? draw : (ow_level_tile_settings[ow_level_number_lo] & 0x40) == 0 && !flag_got_midpoint) {
+#else
   if ((ow_level_tile_settings[ow_level_number_lo] & 0x40) == 0 && !flag_got_midpoint) {
+#endif
     uint8 v1 = blocks_sub_scr_pos - 1;
     SetMap16HighByteForCurrentObject_Page00(blocks_sub_scr_pos - 1);
     uint8 v2 = HandleHorizontalSubScreenCrossingForCurrentObject(v1, 0x35);
@@ -1036,7 +1068,7 @@ void StdObj05_Coins(uint8 k) {  // 0da8c3
       r14 |= 2;
     if ((v1 & 8) != 0)
       r14 |= 1;
-    uint8 r15 = kBitTable_Bank0D[v1 & 7] & (g_ram + r8)[r14];
+    uint8 r15 = kBitTable_Bank0D[v1 & 7] & ITEM_MEMORY_READ(r8, r14);
     k = 4;
     if (r15) {
       v1 = HandleHorizontalSubScreenCrossingForCurrentObject_Entry2(v1);
@@ -1066,7 +1098,11 @@ uint8 HandleHorizontalSubScreenCrossingForCurrentObject(uint8 j, uint8 a) {  // 
 uint8 HandleHorizontalSubScreenCrossingForCurrentObject_Entry2(uint8 j) {  // 0da95d
   uint8 result = j + 1;
   if ((result & 0xF) == 0) {
+#ifdef SMW_LM_OLD  // an old Lunar Magic hack with the game's ADC #$01B0 here (lm_old.h)
+    ptr_lo_map16_data += (g_lunar_magic && !(LmOld_Flags() & kLmOld_GameObjCrossing) ? lm_level_height : 0x1b0);
+#else
     ptr_lo_map16_data += (g_lunar_magic ? lm_level_height : 0x1b0);
+#endif
     ++blocks_screen_to_place_next_object;
     result = blocks_sub_scr_pos & 0xF0;
   }
@@ -1791,14 +1827,29 @@ void StdObj15_MidwayAndGoalPoint(uint8 k) {  // 0db224
 }
 
 void ExtObj41_YoshiCoin(uint8 k) {  // 0db2ca
+#ifdef SMW_UBERASM
+  int own = Uber_YoshiCoinObject();  // a hack's code at $0D:B2D7 (each coin saved)
+  if (own == 0)
+    return;
+  if (own == 1)
+    goto draw;
+  if (own == 2)
+    goto item_memory;
+#endif
   if ((kBitTable_Bank0D[ow_level_number_lo & 7] & flag_collected5_yoshi_coins[ow_level_number_lo >> 3]) == 0) {
+#ifdef SMW_UBERASM
+item_memory:;
+#endif
     uint16 r8 = misc_item_memory_setting * 0x80 + 0x19f8;
     uint8 r14 = 4 * blocks_screen_to_place_next_object;
     if ((loadlvl_R10 & 0x10) != 0)
       r14 |= 2;
     if ((blocks_sub_scr_pos & 8) != 0)
       r14 |= 1;
-    if ((kBitTable_Bank0D[blocks_sub_scr_pos & 7] & (g_ram + r8)[r14]) == 0) {
+    if ((kBitTable_Bank0D[blocks_sub_scr_pos & 7] & ITEM_MEMORY_READ(r8, r14)) == 0) {
+#ifdef SMW_UBERASM
+draw:;
+#endif
       uint8 v2 = blocks_sub_scr_pos;
       SetMap16HighByteForCurrentObject_Page00(blocks_sub_scr_pos);
       SetMap16LowByte(v2, 0x2D);
@@ -1822,7 +1873,7 @@ void StdObj16_PurpleCoins(uint8 k) {  // 0db336
       r14 |= 2;
     if ((v1 & 8) != 0)
       r14 |= 1;
-    uint8 r15 = kBitTable_Bank0D[v1 & 7] & (g_ram + r8)[r14];
+    uint8 r15 = kBitTable_Bank0D[v1 & 7] & ITEM_MEMORY_READ(r8, r14);
     SetMap16HighByteForCurrentObject_Page00(v1);
     uint8 r12 = 44;
     if (r15)
@@ -2724,6 +2775,15 @@ void CastleObj34_VerticalDoubleEndedPipe(uint8 k) {  // 0dc5d8
     v4 = HandleVerticalSubScreenCrossingForCurrentObject_HorizontalLevel();
     if (!--r0)
       break;
+#ifdef SMW_RANDOMIZER
+    if (g_rando && g_rando_boss.pipe_page1) {  // (other tiles, from map16 page 1)
+      SetMap16HighByteForCurrentObject_Page01(v4);
+      uint8 v3 = HandleHorizontalSubScreenCrossingForCurrentObject(v4, g_rando_boss.pipe_tile[0]);
+      SetMap16HighByteForCurrentObject_Page01(v3);
+      SetMap16LowByte(v3, g_rando_boss.pipe_tile[1]);
+      continue;
+    }
+#endif
     SetMap16HighByteForCurrentObject_Page00(v4);
     uint8 v3 = HandleHorizontalSubScreenCrossingForCurrentObject(v4, 0x9D);
     SetMap16HighByteForCurrentObject_Page00(v3);

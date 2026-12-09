@@ -8,10 +8,51 @@
 // usage: ppu_check ASSETS.dat FRAMES HASHES.txt [--press BUTTON:FROM-TO]...
 //                  [--dump F1,F2,... --dump-dir DIR] [--time] [--level N]
 //                  [--skip-draw FROM-TO] [--poke FRAME:ADDR=VAL]... [--trace ADDR,...]
-//                  [--dump-range FROM-TO] [--dump-ppu] [--wav FILE]
+//                  [--dump-range FROM-TO] [--dump-ppu] [--wav FILE] [--dsp-log FILE]
 //
 // --wav FILE: write the game's audio (32 kHz stereo, 534 samples per frame) for all
 // frames to a WAV file (used for the .cia banner sound, tools/banner/).
+//
+// --amk-driver off|c|verify (AddmusicK hacks, SMW_AMK): the emulated SPC700 only; the C
+// driver where the engine is a known version (the default; smw_amk_driver.c); or (a build
+// with -DAMK_DRIVER_VERIFY) the C driver checked against the SPC700 at every timer tick,
+// differences printed, the SPC700's result kept. Without the option: $AMK_DRIVER.
+//
+// --dsp-log FILE (DSP_WRITE_LOG builds, tools/amk-driver-check.sh): every DSP register write
+// (by the SPC700 or by a C sound driver) to FILE, binary, in the order they happen. Format
+// (little-endian): a 16-byte header "DSPLOG1\n", u32 534 (samples per block), u32 0; then
+// 8 bytes per write: u32 sample position, u8 register (0-7F), u8 value (as written: the
+// $7C/ENDX write is logged with its value, though the DSP stores 0), u8 flags, u8 0.
+// Sample position = audio blocks rendered before (one per frame, 534 samples) * 534 + the
+// DSP's sampleOffset (samples of the current block already made) at the write, so a write
+// between two DSP steps has the position of the next sample it affects. Flags: bit 0 = the
+// DSP is the APU's (g_snes->apu->dsp; else the C player's), bit 1 = written while the game's
+// frame ran (RtlRunFrame: e.g. the 65816 uploading a song with the APU in step), not while
+// the frame's audio block was rendered. Reader: tools/amk-audio-check/dsplog_cmp.py.
+//
+// --apu-hash: append the APU's state after each frame's audio block to its line (" a" + a
+// hash of ARAM, the SPC700's registers, the timers, the cycle position and the DSP), to check
+// that a faster APU path does exactly what the old one did (tools/amk-audio-check.sh).
+// --ram-hash: append a hash of the 128 KiB of WRAM after each frame (" r" + the hash), e.g. to
+// check that AddmusicK's routines in C leave the game's RAM as the emulated ones (tools/amk-c-check.sh).
+//
+// --ram-hash-skip A-B,...: WRAM ranges (hex offsets, end exclusive) hashed as zeros, e.g. the
+// scratch RAM and stack that compare mode doesn't compare either (tools/hack-survey/accuracy.py);
+// the token "stripe": the stripe image buffer's bytes after its end mark ($7F837D + the length
+// at $7F837B + 1 to $7F977A: left over from an earlier, longer stripe, never uploaded).
+// --pure-rom (with --rom --theirs): the ROM side runs the hack's own bytes where compare mode's
+// setup (SmwCpuInitialize) puts the game's back for the C code's sake (the AddmusicK reverts,
+// the sprite tile limit patch, upstream's two table fixes); kept are only what the runner's
+// SNES needs: the hooks (BRK bytes: the controller check, the bug-fix hooks; upstream's carry
+// sites only without SMW_FIX_UPSTREAM_BUGS: with it the C adds the ROM's carry there and compare
+// mode patches none, smw_cpu_infra.c), the h-blank wait ($00:843B) and a FastROM hack's vectors and bank switch
+// ($00:801C, $00:8713, $00:FFEA, $00:FFFC: the frame loop looks for the game's addresses; the
+// same code, run at the slow speed). And the runner's SNES runs as a console (g_rom_alone,
+// smw_cpu_infra.c): time passes with the instructions ($4212's bits; a hack's own vblank wait
+// with the NMI off ends the frame), the SPC700 in step with the 65816, so the hack's own sound
+// code runs (AddmusicK's upload and routines, $00:8052/$8075; Windows' NMI music, $00:817C),
+// with no stand-in hooks for the APU (the upload's step mode, $00:817E's port read).
+// For the Accurate class of the hack survey (the hack survey notes): the hack as it is on a SNES.
 //
 // --dump-ppu: next to each dumped frame, also write frame_N.ppu with the raw PPU state at
 // the end of that frame (layout in DumpPpuState), so tools/banner/ can draw single
@@ -32,6 +73,9 @@
 // --trace-player: print Mario's pose, cape image and flight phase per frame to stderr.
 // --pin-player WX,WY: inside levels Mario is held at that window position with a star,
 // and a death is undone
+// --midway: once the overworld was seen, every level is entered at its midway point (its
+// $1EA2 flag set while the level fades in), inside levels with star power and a death undone
+// as with --invincible (TestMidway_BeforeFrame in test_level.h, the TEST_MIDWAY=1 3DS build).
 // --invincible: inside levels Mario has a star, a death is undone and he is lifted out of
 // pits (playing through a level with --press to see what spawns where).
 // (riding through an auto-scroll level to see what spawns where).
@@ -43,14 +87,29 @@
 // biased to the right, never START/SELECT); on the overworld it presses A, so Mario walks
 // back into the level after dying. For fuzzing in compare mode (--rom), e.g. with --level,
 // --powerup and Yoshi pokes; the same SEED gives the same input.
+// --random-menus: with --random, also get through the title (START), file and player select
+// (A) on its own, so --random can start at power-on (tools/hack-survey: hacks whose title
+// and intro take their own time); on the overworld a step in a random direction, then A
+// (other levels than the one Mario starts on).
 //
 // --yoshi-swap SPRITE: the item-swap glitch behind the cloud and orb glitches (docs/CHEATS.md):
 // the first time Yoshi's tongue pulls a sprite in, that slot becomes a freshly initialized
 // SPRITE (hex), as if a new sprite had loaded into the slot, and Yoshi swallows that
 // instead. 91 = Chargin' Chuck (small Mario: cloud), 95 = Clappin' Chuck (fire: orb).
 //
+// --keep-mine A-B,...: in compare mode (--rom), WRAM ranges (hex offsets, end exclusive) the
+// C code keeps for itself: its values are copied over the ROM's before the compare, so they
+// never count as a mismatch and the next frame starts from them. For hacks saved with an older
+// Lunar Magic, whose ROM code doesn't use the RAM lm.c (Lunar Magic 3.33's code in C) keeps its
+// state in, e.g. the screen tables at $0BF6-$0D75 (tools/hack-survey, the development notes).
+//
+// --read-sram: start with the battery save (saves/<title>.srm, and a hack's own SRAM file,
+// smw_uberasm.c) read as the game does at power-on. --save-at F: the game's save routine
+// (SaveGame, as the overworld's save prompt) runs before frame F (also writes them).
 // --dump-ram FILE: after the last frame, write the 128 KiB of WRAM to FILE (e.g. to compare
 // a --theirs run with a run of the C code alone: lasting effects of a glitch).
+// --dump-aram FILE: the same with the APU's 64 KiB of ARAM (e.g. a hack's sound engine as it
+// uploads it, to compare with SMW's; local analysis only, it holds the hack's data).
 //
 // --level N: Yoshi's Island 1 and 2 on the overworld enter level N instead (level number
 // as in Lunar Magic, e.g. 0x009 = Donut Plains 2), so the intro script reaches any level.
@@ -58,12 +117,23 @@
 // --modes (fast renderer build only): append the BG modes used in each frame to its hash
 // line ("m1", "m7", "m1+7"), e.g. to find frames with mode 7 bosses, and the number of
 // bands the GPU renderer would make ("b103": lines whose registers differ from the last).
+//
+// --no-sprites: frames drawn without sprites (comparing the backgrounds of two runs whose
+// sprites went different ways, e.g. a display mode switch against a run in that mode).
+// PPU_WIDE builds (tools/wide-pc.sh): --wide 0 (the widescreen setting off), --wide-from F
+// (on from frame F), --wide-at F:V (set to V before frame F, repeatable: the 3DS menu's
+// DISPLAY switched mid-run, issue 20261204-233738).
 #include <stdio.h>
 #include <stdlib.h>
 #include <stddef.h>
 #include <string.h>
 #include <time.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <linux/perf_event.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 #include "types.h"
 #include "assets/smw_assets.h"
@@ -74,6 +144,13 @@
 #include "config.h"
 #include "util.h"
 #include "smw_spc_player.h"
+#include "smw_amk.h"
+#ifdef SMW_AMK
+#include "smw_amk_driver.h"
+#endif
+#ifdef DSP_WRITE_LOG
+#include "snes/dsp.h"
+#endif
 // The picture's width: 256, or the widest view in a PPU_WIDE build (--wide N shows N more
 // pixels on each side, in the middle of it).
 enum { kPicW = 256 + 2 * kPpuExtraLeftRight };
@@ -81,7 +158,10 @@ enum { kPicW = 256 + 2 * kPpuExtraLeftRight };
 void PpuSetExtraSideSpace(Ppu *ppu, int left, int right);
 static int wide = 1;  // --wide 0: the game's widescreen setting off
 static int wide_from = -1;
+static struct { int frame, on; } wide_at[16];  // --wide-at F:V: the setting set to V before frame F
+static int nwide_at;
 #endif
+static bool g_no_sprites;  // --no-sprites: frames without sprites (comparing backgrounds of runs whose sprites differ)
 
 #ifdef PPU_FAST_RENDERER
 #include "ppu_fast.h"
@@ -107,6 +187,33 @@ void NORETURN Die(const char *error) {
 }
 void Warning(const char *error) { fprintf(stderr, "Warning: %s\n", error); }
 void MkDir(const char *s) { mkdir(s, 0755); }
+
+#ifdef DSP_WRITE_LOG
+// --dsp-log (format at the top of this file).
+static FILE *g_dsp_log;
+static uint32 g_dsp_log_block;  // audio blocks rendered so far
+static uint8 g_dsp_log_in_frame;  // 2 while RtlRunFrame runs
+static void DspLogWrite(Dsp *dsp, uint8_t adr, uint8_t val) {
+  uint32 pos = g_dsp_log_block * 534 + dsp->sampleOffset;
+  uint8 rec[8] = { pos, pos >> 8, pos >> 16, pos >> 24, adr, val,
+                   (uint8)((g_snes && dsp == g_snes->apu->dsp) | g_dsp_log_in_frame), 0 };
+  fwrite(rec, 1, 8, g_dsp_log);
+}
+static void DspLogClose(void) {
+  if (g_dsp_log && fclose(g_dsp_log) != 0)
+    fprintf(stderr, "Error: writing the DSP log failed\n");
+  g_dsp_log = NULL;
+}
+static void DspLogOpen(const char *path) {
+  g_dsp_log = fopen(path, "wb");
+  if (!g_dsp_log) Die("can't write the DSP log");
+  setvbuf(g_dsp_log, NULL, _IOFBF, 1 << 20);
+  static const uint8 hdr[16] = { 'D', 'S', 'P', 'L', 'O', 'G', '1', '\n', 0x16, 0x02 };  // 534
+  fwrite(hdr, 1, sizeof(hdr), g_dsp_log);
+  atexit(DspLogClose);  // also on Die()
+  g_dsp_write_log = DspLogWrite;
+}
+#endif
 void RtlApuLock(void) {}
 void RtlApuUnlock(void) {}
 void RtlApuQueueLock(void) {}
@@ -149,12 +256,50 @@ static int ButtonBit(const char *name) {
   return -1;
 }
 
+// --player-select-as-snes (the port alone): the player select's cursor moves over two rows
+// as the game's (1 PLAYER GAME / 2 PLAYER GAME) and picks MARIO GAME or 2 PLAYER GAME, so a
+// TAS's choice is the same in the port (tools/tas/verify.py).
+// --input FILE: the input of every frame from FILE, one line per frame "P1 P2" (hex, the
+// bits of ButtonBit; tools/tas/verify.py: a TAS's input, one line per game frame). Builds
+// with -DRTL_TAS_INPUT (tools/tas/build.sh) keep opposing directions as the file has them.
+// Both pads count as plugged in (the game's $0DA0 = $82, as snes9x's two joypads: in a 2-player
+// game Luigi then plays with pad 2).
+static uint32 *g_input_file;
+static int g_input_file_n;
+
+static void ReadInputFile(const char *path) {
+  FILE *f = fopen(path, "r");
+  if (!f) Die("can't read --input");
+  int cap = 1 << 16;
+  g_input_file = malloc(cap * sizeof(uint32));
+  char line[256];
+  while (fgets(line, sizeof(line), f)) {
+    unsigned p1, p2 = 0;
+    if (sscanf(line, "%x %x", &p1, &p2) < 1) continue;
+    if (g_input_file_n == cap) g_input_file = realloc(g_input_file, (cap *= 2) * sizeof(uint32));
+    g_input_file[g_input_file_n++] = (p1 & 0xfff) | (p2 & 0xfff) << 12;
+  }
+  fclose(f);
+#ifdef RTL_TAS_INPUT
+  g_rtl_tas_input = true;
+#endif
+}
+
 // --random: xorshift32 input; a new button set every 1-32 frames.
+static bool g_random_menus;
 static uint32 RandomInput(const uint8 *ram, int frame, unsigned seed) {
   static uint32 state, held;
   static int until = -1;
   if (until < 0)
     state = seed * 2654435761u + 0x9E3779B9u | 1;
+  // title: START; file/player select: A; still in game mode 00 (a hack's power-on screen that
+  // waits for START: magdragons' warning): START.
+  if (g_random_menus && ram[0x100] <= 0x0B)
+    return (frame & 16) ? 0 : ram[0x100] == 0x07 || ram[0x100] == 0x00 ? 1u << 3 : 1u << 8;
+  if (ram[0x100] == 0x0E && g_random_menus) {  // overworld: a step along some path, then A
+    int phase = frame & 63, dir = (int)((frame >> 6) * 2654435761u >> 28) & 3;
+    return phase < 6 ? 1u << (4 + dir) : (phase >= 40 && phase < 46) ? 1u << 8 : 0;
+  }
   if (ram[0x100] == 0x0E)  // overworld: back into the level
     return (frame & 16) ? 1u << 8 : 0;
   if (frame >= until) {
@@ -175,6 +320,56 @@ static uint32 RandomInput(const uint8 *ram, int frame, unsigned seed) {
     until = frame + 1 + (int)(r[2] >> 27);
   }
   return held;
+}
+
+// --time also counts the x86 instructions of the audio blocks where Linux allows it (this
+// process's user-space instructions: steadier than the time on a busy machine), and lists
+// the five slowest game frames (by those instructions, else by time), e.g. an AddmusicK
+// hack's song changes.
+static int OpenInstructionCounter(void) {
+#ifdef __linux__
+  struct perf_event_attr a;
+  memset(&a, 0, sizeof(a));
+  a.size = sizeof(a);
+  a.type = PERF_TYPE_HARDWARE;
+  a.config = PERF_COUNT_HW_INSTRUCTIONS;
+  a.exclude_kernel = 1;
+  a.exclude_hv = 1;
+  return (int)syscall(SYS_perf_event_open, &a, 0, -1, -1, 0);
+#else
+  return -1;
+#endif
+}
+
+static uint64 ReadCounter(int fd) {
+  uint64 v = 0;
+#ifdef __linux__
+  if (fd >= 0 && read(fd, &v, sizeof(v)) != sizeof(v))
+    v = 0;
+#endif
+  return v;
+}
+
+static uint64 HashBytes(uint64 h, const void *data, size_t n) {
+  const uint8 *p = data;
+  for (size_t i = 0; i < n; i++)
+    h = (h ^ p[i]) * 1099511628211ull;
+  return h;
+}
+
+static uint64 HashApu(const Apu *apu) {
+  uint64 h = HashBytes(1469598103934665603ull, apu->ram, sizeof(apu->ram));
+  const Spc *spc = apu->spc;
+  h = HashBytes(h, &spc->a, offsetof(Spc, cyclesUsed) - offsetof(Spc, a));
+  for (int i = 0; i < 3; i++)
+    h = HashBytes(h, &apu->timer[i], sizeof(Timer));
+  uint32 pos[2] = { apu->cycles, apu->cpuCyclesLeft };
+  h = HashBytes(h, pos, sizeof(pos));
+  h = HashBytes(h, apu->inPorts, sizeof(apu->inPorts));
+  h = HashBytes(h, apu->outPorts, sizeof(apu->outPorts));
+  h = HashBytes(h, &apu->romReadable, 1);
+  h = HashBytes(h, &apu->dspAdr, 1);
+  return HashBytes(h, apu->dsp->ram, sizeof(Dsp) - offsetof(Dsp, ram));
 }
 
 static uint64 HashFrame(const uint8 *p, size_t rows, size_t pitch) {
@@ -240,6 +435,73 @@ static void DumpPpm(const char *path, const uint8 *p, size_t pitch) {
   fclose(f);
 }
 
+// --ram-hash-skip
+static unsigned g_hash_skip[64][2];
+static int g_hash_skip_n;
+static bool g_hash_skip_stripe;
+static uint64 HashRamMasked(const uint8 *ram) {
+  static uint8 copy[0x20000];
+  memcpy(copy, ram, sizeof(copy));
+  if (g_hash_skip_stripe) {
+    unsigned end = 0x1837D + (ram[0x1837B] | ram[0x1837C] << 8) + 1;
+    if (end < 0x1977B)
+      memset(copy + end, 0, 0x1977B - end);
+  }
+  for (int i = 0; i < g_hash_skip_n; i++)
+    memset(copy + g_hash_skip[i][0], 0, g_hash_skip[i][1] - g_hash_skip[i][0]);
+  return HashBytes(1469598103934665603ull, copy, sizeof(copy));
+}
+
+// --pure-rom: the hack's own bytes back where they were changed for compare mode.
+static void PureRom(const uint8 *org, size_t size) {
+  static const struct { uint32 addr, n; } kKeep[] = {
+    {0x843B, 1},
+    {0x801C, 1}, {0x8713, 4}, {0xFFEA, 2}, {0xFFFC, 2},  // FastROM hacks: run in banks $00-$7D
+  };
+  int restored = 0;
+  for (uint32 off = 0; off < size && off < 0x3F0000; off++) {  // banks $00-$7D
+    uint32 addr = (off >> 15) << 16 | 0x8000 | (off & 0x7FFF);
+    uint8 *p = SnesRomPtr(addr);
+    if (*p == org[off] || *p == 0)  // 0: a hook (BRK) the runner needs
+      continue;
+    bool keep = false;
+    for (size_t k = 0; k < sizeof(kKeep) / sizeof(kKeep[0]); k++)
+      keep |= addr >= kKeep[k].addr && addr < kKeep[k].addr + kKeep[k].n;
+    if (!keep) {
+      if (getenv("PURE_ROM_VERBOSE"))
+        fprintf(stderr, "pure-rom: $%06X %02X -> %02X\n", addr, *p, org[off]);
+      *p = org[off], restored++;
+    }
+  }
+  fprintf(stderr, "pure-rom: %d bytes back as the hack has them\n", restored);
+}
+
+// --keep-mine
+static unsigned g_keep_mine[32][2];
+static int g_keep_mine_n;
+static FixSnapshotForCompareFunc *g_keep_mine_org;
+static uint8 g_keep_mine_ram[0x20000];  // the C code's values, also after a mismatch frame
+static bool g_keep_mine_have;
+static void KeepMineFixSnapshot(Snapshot *mine, Snapshot *theirs) {
+  for (int i = 0; i < g_keep_mine_n; i++) {
+    unsigned a = g_keep_mine[i][0], n = g_keep_mine[i][1] - a;
+    memcpy(&theirs->ram[a], &mine->ram[a], n);
+    memcpy(&g_keep_mine_ram[a], &mine->ram[a], n);
+  }
+  g_keep_mine_have = true;
+  g_keep_mine_org(mine, theirs);
+}
+// After the frame: a mismatch frame is run again as the ROM's alone (its state is what
+// continues), which would lose the C code's own RAM; it's put back.
+static void KeepMineAfterFrame(void) {
+  if (!g_keep_mine_have)
+    return;
+  for (int i = 0; i < g_keep_mine_n; i++)
+    memcpy(&g_snes->ram[g_keep_mine[i][0]], &g_keep_mine_ram[g_keep_mine[i][0]],
+           g_keep_mine[i][1] - g_keep_mine[i][0]);
+  g_keep_mine_have = false;
+}
+
 int main(int argc, char **argv) {
   if (argc < 4) {
     fprintf(stderr, "usage: ppu_check ASSETS FRAMES HASHES [--press B:F-T]... [--dump F,F --dump-dir D] [--time]\n");
@@ -254,7 +516,7 @@ int main(int argc, char **argv) {
   static int dumps[256];
   int ndumps = 0;
   const char *dump_dir = ".";
-  bool timing = false, modes = false, dump_ppu = false;
+  bool timing = false, modes = false, dump_ppu = false, apu_hash = false, ram_hash = false, pure_rom = false;
   const char *wav_path = NULL;
   int level = -1, powerup = -1, ow_trans = -1, exit_how = -1;
   bool trace_player = false, fly = false, theirs = false;
@@ -269,9 +531,43 @@ int main(int argc, char **argv) {
   int ntrace = 0;
   int yoshi_swap = -1;
   int pin_x = -1, pin_y = -1, ride_speed = -1, ride_y = 0;
-  bool invincible = false;
-  const char *dump_ram = NULL;
+  bool invincible = false, midway = false, read_sram = false, player_select_as_snes = false;
+  int snes_cursor = 0;
+  int save_at[8], nsave_at = 0;
+  const char *dump_ram = NULL, *dump_aram = NULL;
+#ifdef SMW_AMK
+  bool amk_driver_set = false;  // else AMK_DRIVER=off|c|verify from the environment (tools/hack-survey)
+#endif
   for (int i = 4; i < argc; i++) {
+    if (!strcmp(argv[i], "--keep-mine") && i + 1 < argc) {
+      for (const char *q = argv[++i]; *q && g_keep_mine_n < 32; ) {
+        char *e;
+        unsigned a = strtoul(q, &e, 16), b = *e == '-' ? strtoul(e + 1, &e, 16) : a + 1;
+        if (b > a && b <= 0x20000)
+          g_keep_mine[g_keep_mine_n][0] = a, g_keep_mine[g_keep_mine_n++][1] = b;
+        q = *e == ',' ? e + 1 : e + strlen(e);
+      }
+      continue;
+    }
+    if (!strcmp(argv[i], "--ram-hash-skip") && i + 1 < argc) {
+      for (const char *q = argv[++i]; *q && g_hash_skip_n < 64; ) {
+        char *e;
+        if (!strncmp(q, "stripe", 6)) {
+          g_hash_skip_stripe = true;
+          q += 6 + (q[6] == ',');
+          continue;
+        }
+        unsigned a = strtoul(q, &e, 16), b = *e == '-' ? strtoul(e + 1, &e, 16) : a + 1;
+        if (b > a && b <= 0x20000)
+          g_hash_skip[g_hash_skip_n][0] = a, g_hash_skip[g_hash_skip_n++][1] = b;
+        q = *e == ',' ? e + 1 : e + strlen(e);
+      }
+      continue;
+    }
+    if (!strcmp(argv[i], "--pure-rom")) {
+      pure_rom = true;
+      continue;
+    }
     if (!strcmp(argv[i], "--press") && i + 1 < argc) {
       char name[16];
       int from, to;
@@ -313,6 +609,8 @@ int main(int argc, char **argv) {
       if (sscanf(argv[++i], "%d,%d", &ride_speed, &ride_y) != 2) Die("bad --ride");
     } else if (!strcmp(argv[i], "--invincible")) {
       invincible = true;
+    } else if (!strcmp(argv[i], "--midway")) {  // levels entered at their midway point (TestMidway_BeforeFrame)
+      midway = true;
     } else if (!strcmp(argv[i], "--trace-player")) {
       trace_player = true;
     } else if (!strcmp(argv[i], "--poke") && i + 1 < argc && npokes < 64) {
@@ -332,14 +630,38 @@ int main(int argc, char **argv) {
         dumps[ndumps++] = f;
     } else if (!strcmp(argv[i], "--random") && i + 1 < argc) {
       if (sscanf(argv[++i], "%u:%d", &random_seed, &random_from) != 2) Die("bad --random");
+    } else if (!strcmp(argv[i], "--player-select-as-snes")) {
+      player_select_as_snes = true;
+    } else if (!strcmp(argv[i], "--input") && i + 1 < argc) {
+      ReadInputFile(argv[++i]);
+    } else if (!strcmp(argv[i], "--read-sram")) {
+      read_sram = true;
+    } else if (!strcmp(argv[i], "--save-at") && i + 1 < argc && nsave_at < 8) {
+      save_at[nsave_at++] = atoi(argv[++i]);
+    } else if (!strcmp(argv[i], "--random-menus")) {
+      g_random_menus = true;
     } else if (!strcmp(argv[i], "--wav") && i + 1 < argc) {
       wav_path = argv[++i];
     } else if (!strcmp(argv[i], "--dump-ram") && i + 1 < argc) {
       dump_ram = argv[++i];
+    } else if (!strcmp(argv[i], "--dump-aram") && i + 1 < argc) {
+      dump_aram = argv[++i];
     } else if (!strcmp(argv[i], "--yoshi-swap") && i + 1 < argc) {
       yoshi_swap = (int)strtol(argv[++i], NULL, 16);
+    } else if (!strcmp(argv[i], "--dsp-log") && i + 1 < argc) {
+#ifdef DSP_WRITE_LOG
+      DspLogOpen(argv[++i]);
+#else
+      Die("--dsp-log needs a build with -DDSP_WRITE_LOG (tools/amk-driver-check.sh)");
+#endif
+    } else if (!strcmp(argv[i], "--apu-hash")) {
+      apu_hash = true;
+    } else if (!strcmp(argv[i], "--ram-hash")) {
+      ram_hash = true;
     } else if (!strcmp(argv[i], "--dump-ppu")) {
       dump_ppu = true;
+    } else if (!strcmp(argv[i], "--no-sprites")) {
+      g_no_sprites = true;
     } else if (!strcmp(argv[i], "--modes")) {
       modes = true;
 #ifdef PPU_WIDE
@@ -347,14 +669,29 @@ int main(int argc, char **argv) {
       wide = atoi(argv[++i]);
     } else if (!strcmp(argv[i], "--wide-from") && i + 1 < argc) {  // the setting goes on at that frame
       wide = 0, wide_from = atoi(argv[++i]);
+    } else if (!strcmp(argv[i], "--wide-at") && i + 1 < argc && nwide_at < 16) {  // switched mid-run (the 3DS menu's DISPLAY)
+      if (sscanf(argv[++i], "%d:%d", &wide_at[nwide_at].frame, &wide_at[nwide_at].on) != 2)
+        Die("bad --wide-at");
+      nwide_at++;
 #endif
     } else if (!strcmp(argv[i], "--time")) {
       timing = true;
+#ifdef SMW_AMK
+    } else if (!strcmp(argv[i], "--amk-driver") && i + 1 < argc) {  // AddmusicK: off (SPC700), c, verify
+      i++;
+      g_amk_driver_mode = !strcmp(argv[i], "off") ? 0 : !strcmp(argv[i], "verify") ? 2 : 1;
+      amk_driver_set = true;
+#endif
     } else {
       Die("bad argument");
     }
   }
 
+#ifdef SMW_AMK
+  const char *amk_env = getenv("AMK_DRIVER");
+  if (!amk_driver_set && amk_env && *amk_env)
+    g_amk_driver_mode = !strcmp(amk_env, "off") ? 0 : !strcmp(amk_env, "verify") ? 2 : 1;
+#endif
   g_config.new_renderer = true;
   g_config.no_sprite_limits = true;
   LoadAssets(argv[1]);
@@ -370,7 +707,22 @@ int main(int argc, char **argv) {
       g_runmode = 2;  // RM_THEIRS
     }
   }
+#ifdef SMW_LM_OLD
+  extern bool g_rom_alone;  // smw_cpu_infra.c: the ROM alone, as on a console (--pure-rom)
+  g_rom_alone = pure_rom && rom && theirs;
+#endif
   if (SnesInit(rom, (int)rom_size) == NULL) Die("SnesInit failed");
+  if (pure_rom && rom && theirs)
+    PureRom(rom, rom_size);
+  if (read_sram)
+    RtlReadSram();
+  if (g_keep_mine_n && rom_path) {
+    static RtlGameInfo info;
+    info = *g_rtl_game_info;
+    g_keep_mine_org = info.fix_snapshot_for_compare;
+    info.fix_snapshot_for_compare = &KeepMineFixSnapshot;
+    g_rtl_game_info = &info;
+  }
 #ifdef PPU_WIDE
   g_wide_setting = wide != 0;
 #endif
@@ -387,7 +739,13 @@ int main(int argc, char **argv) {
 
   static int16 audio[534 * 2];
   int16 *wav = wav_path ? malloc((size_t)frames * 534 * 4) : NULL;
-  double ppu_seconds = 0;
+  double ppu_seconds = 0, audio_seconds = 0;
+  int insn_fd = timing ? OpenInstructionCounter() : -1;
+
+  uint64 slow_insns[5] = { 0 };
+  double slow_ms[5] = { 0 };
+  int slow_frame[5] = { 0 };
+  uint64 audio_insns = 0;
   for (int frame = 0; frame < frames; frame++) {
     uint32 input = 0;
     for (int i = 0; i < npresses; i++)
@@ -395,6 +753,8 @@ int main(int argc, char **argv) {
         input |= 1u << presses[i].bit;
     if (random_from >= 0 && frame >= random_from)
       input = RandomInput(g_snes->ram, frame, random_seed);
+    if (g_input_file)
+      input = frame < g_input_file_n ? g_input_file[frame] : 0;
     if (level >= 0)
       TestLevel_BeforeFrame(g_snes->ram, level);
     if (ow_trans >= 0)
@@ -403,8 +763,15 @@ int main(int argc, char **argv) {
       TestExit_BeforeFrame(g_snes->ram, exit_how);
     if (powerup >= 0)
       TestPowerup_BeforeFrame(g_snes->ram, powerup);
+    if (midway)
+      TestMidway_BeforeFrame(g_snes->ram);
     if (fly)
       input = TestFly_Input(g_snes->ram, input);
+    for (int i = 0; i < nsave_at; i++)
+      if (save_at[i] == frame) {
+        void SaveGame(void);
+        SaveGame();
+      }
     for (int i = 0; i < npokes; i++)
       if (pokes[i].frame == frame && pokes[i].addr < 0x20000)
         g_snes->ram[pokes[i].addr] = (uint8)pokes[i].val;
@@ -458,8 +825,54 @@ int main(int argc, char **argv) {
 #ifdef PPU_WIDE
     if (frame == wide_from)
       g_wide_setting = 1;
+    for (int j = 0; j < nwide_at; j++)
+      if (frame == wide_at[j].frame)
+        g_wide_setting = wide_at[j].on != 0;
 #endif
-    RtlRunFrame(input | 1u << 30);
+#ifdef SMW_LUIGI
+    if (player_select_as_snes && !rom_path) {
+      // The port's player select has three rows (MARIO GAME / LUIGI GAME / 2 PLAYER GAME),
+      // the game's two (1 PLAYER / 2 PLAYER): the cursor moves as on the SNES (the presses
+      // this frame's logic sees, HandleMenuCursor), shown on the port's row 0 or 2.
+      uint8 *r = g_snes->ram;
+      if (r[0x100] != 0x0A) {
+        snes_cursor = 0;
+      } else {
+        uint8 p1 = r[0x16], p2 = r[0x18];
+        if (!((p1 & 0x90) || (p2 & 0x80)) && ((p1 | (p1 & 0x20) >> 3) & 0x0C)) {
+          snes_cursor ^= 1;
+          r[0x1B91] = 0xFF;  // the blink counter restarts on a move (0 after the routine's ++)
+        }
+        r[0x16] = p1 & ~0x2C;  // no move in the port's own three-row menu
+        r[0x1B92] = snes_cursor ? 2 : 0;
+      }
+    }
+#endif
+    uint64 g0 = ReadCounter(insn_fd);
+    struct timespec gt0, gt1;
+    clock_gettime(CLOCK_MONOTONIC, &gt0);
+#ifdef DSP_WRITE_LOG
+    g_dsp_log_in_frame = 2;
+#endif
+    RtlRunFrame(input | (g_input_file ? 3u : 1u) << 30);  // --input: both pads plugged in, as in the reference
+#ifdef DSP_WRITE_LOG
+    g_dsp_log_in_frame = 0;
+#endif
+    clock_gettime(CLOCK_MONOTONIC, &gt1);
+    if (timing) {  // the slowest game frames (an AddmusicK song change: its upload)
+      double ms = (gt1.tv_sec - gt0.tv_sec) * 1e3 + (gt1.tv_nsec - gt0.tv_nsec) * 1e-6;
+      uint64 n = insn_fd >= 0 ? ReadCounter(insn_fd) - g0 : (uint64)(ms * 1e3);  // else microseconds
+      for (int k = 0; k < 5; k++)
+        if (n > slow_insns[k]) {
+          memmove(slow_insns + k + 1, slow_insns + k, (4 - k) * sizeof(slow_insns[0]));
+          memmove(slow_ms + k + 1, slow_ms + k, (4 - k) * sizeof(slow_ms[0]));
+          memmove(slow_frame + k + 1, slow_frame + k, (4 - k) * sizeof(slow_frame[0]));
+          slow_insns[k] = n, slow_ms[k] = ms, slow_frame[k] = frame;
+          break;
+        }
+    }
+    if (g_keep_mine_n && rom_path)
+      KeepMineAfterFrame();
 #ifdef PPU_WIDE
     if (trace_wide)
       fprintf(stderr, "wide %d l %d r %d cam %d bg1 %d bg2 %d bg3 %d owl %d pcx %d\n", frame, g_wide_l, g_wide_r,
@@ -480,6 +893,9 @@ int main(int argc, char **argv) {
     }
     if (frame >= skip_from && frame <= skip_to && (frame & 1)) {
       RtlRenderAudio(audio, 534, 2);
+#ifdef DSP_WRITE_LOG
+      g_dsp_log_block++;
+#endif
       if (wav) memcpy(wav + (size_t)frame * 534 * 2, audio, sizeof(audio));
       fprintf(out, "%d skipped\n", frame);
       continue;
@@ -494,16 +910,31 @@ int main(int argc, char **argv) {
     g_dump_w = kWideViewW;
     g_dump_x = kPpuExtraLeftRight - ((g_wide_l | g_wide_r) ? g_wide_l : kWideExtra / 2);
 #endif
+    if (g_no_sprites)
+      g_my_ppu->screenEnabled[0] &= ~0x10, g_my_ppu->screenEnabled[1] &= ~0x10;
     g_rtl_game_info->draw_ppu_frame();
 #ifdef PPU_FAST_RENDERER
     PpuFast_RenderCapturedFrame(g_my_ppu);  // the 3DS build's CPU path: capture, then replay
 #endif
     clock_gettime(CLOCK_MONOTONIC, &t1);
     ppu_seconds += (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
+    uint64 i0 = ReadCounter(insn_fd);
+    clock_gettime(CLOCK_MONOTONIC, &t0);
     RtlRenderAudio(audio, 534, 2);  // keep the sound driver in step, deterministically
+#ifdef DSP_WRITE_LOG
+    g_dsp_log_block++;
+#endif
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    audio_insns += ReadCounter(insn_fd) - i0;
+    audio_seconds += (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
     if (wav) memcpy(wav + (size_t)frame * 534 * 2, audio, sizeof(audio));
 
     fprintf(out, "%d %016llx", frame, (unsigned long long)HashFrame(pixels, 224, kPicW * 4));
+    if (apu_hash)
+      fprintf(out, " a%016llx", (unsigned long long)HashApu(g_snes->apu));
+    if (ram_hash)
+      fprintf(out, " r%016llx", (unsigned long long)(g_hash_skip_n || g_hash_skip_stripe ? HashRamMasked(g_snes->ram) :
+                                    HashBytes(1469598103934665603ull, g_snes->ram, 0x20000)));
 #ifdef PPU_FAST_RENDERER
     if (modes) {
       const PpuCapturedFrame *f = PpuFast_GetCapturedFrame();
@@ -548,7 +979,58 @@ int main(int argc, char **argv) {
     if (!f || fwrite(g_snes->ram, 1, 0x20000, f) != 0x20000) Die("can't write the RAM dump");
     fclose(f);
   }
+  if (dump_aram) {
+    FILE *f = fopen(dump_aram, "wb");
+    if (!f || fwrite(g_snes->apu->ram, 1, 0x10000, f) != 0x10000) Die("can't write the ARAM dump");
+    fclose(f);
+  }
   if (timing)
     printf("PPU: %.3f ms/frame average over %d frames\n", ppu_seconds * 1000 / frames, frames);
+  if (timing)  // the sound driver + DSP per 534-sample block (drawn frames only)
+    printf("audio: %.3f ms/frame average%s", audio_seconds * 1000 / frames, insn_fd >= 0 ? "," : "\n");
+  if (timing && insn_fd >= 0)
+    printf(" %.0f x86 instructions/frame\n", (double)audio_insns / frames);
+  if (timing) {
+    printf("slowest game frames:");
+    for (int k = 0; k < 5 && slow_insns[k]; k++)
+      printf(" %d (%.2f ms, %.1f M x86 instructions)", slow_frame[k], slow_ms[k], slow_insns[k] / 1e6);
+    printf("\n");
+  }
+#ifdef AMK_CHECK
+  AmkC_CheckSummary();
+#endif
+#ifdef SPC_DC_STATS  // the SPC700's instructions run (snes/spc.c, spc_decode.h)
+  {
+    extern uint64_t g_spc_stats_ins;
+    uint32_t peak, max, flushes, kills, revives, bytes;
+    uint64_t steps = 0, plain = 0;
+#ifdef SPC_DECODE_CACHE
+    spc_dcStats(&peak, &max, &flushes, &kills, &revives, &steps, &plain, &bytes);
+#endif
+    printf("spc700: %.0f instructions/frame\n", (double)(g_spc_stats_ins + steps + plain) / frames);
+  }
+#endif
+#ifdef SPC_DECODE_CACHE
+  {  // the SPC700's decode cache (snes/spc_decode.h; the counts of instructions: SPC_DC_STATS builds)
+    uint32_t peak, max, flushes, kills, revives, bytes;
+    uint64_t steps, plain;
+    spc_dcStats(&peak, &max, &flushes, &kills, &revives, &steps, &plain, &bytes);
+    if (bytes)
+      printf("spc cache: %u of %u SdIns used at the most, emptied %u times, %u written over (%u decoded again in place); "
+             "%llu instructions decoded, %llu plain\n", peak, max, flushes, kills, revives,
+             (unsigned long long)steps, (unsigned long long)plain);
+  }
+#endif
+#ifdef SMW_AMK
+  if (g_amk_drv_stats.ticks_c | g_amk_drv_stats.ticks_emulated | g_amk_drv_stats.verify_ticks)
+    printf("amk driver: %u ticks in C, %u on the SPC700; verified %u, %u differed; %u run again (ports)\n",
+           g_amk_drv_stats.ticks_c, g_amk_drv_stats.ticks_emulated, g_amk_drv_stats.verify_ticks,
+           g_amk_drv_stats.verify_mismatch, g_amk_drv_stats.reruns);
+#endif
+#ifdef DSP_WRITE_LOG
+  if (g_dsp_log && fclose(g_dsp_log) != 0)
+    Die("writing the DSP log failed");
+  g_dsp_log = NULL;
+#endif
   return 0;
 }

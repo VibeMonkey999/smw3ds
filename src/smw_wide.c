@@ -161,6 +161,32 @@ void SmwWide_EndFrame(void) {
     g_wide_l = l, g_wide_r = r;
 }
 
+bool Lm_Layer2IsBackground(void);  // lm.c
+
+// The setting changed in the middle of a level: its tilemaps hold other columns than the
+// picture now shows (SmwWide_TileCol0). Filled again, as when the level loaded.
+// A Lunar Magic hack's background picture: the level loader put it at $7EB900 / $7EBD00
+// (the lo / hi bytes of its blocks), where the game takes it from, and Lunar Magic keeps a
+// copy at $7FBC00 / $7FC300 that its own code takes it from from then on: $7EB900 is reused
+// (other data there by the time the level shows), and the refill filled the background with
+// garbage. The copy goes there while the tilemaps are filled.
+enum { kBgLo = 0xB900, kBgHi = 0xBD00, kLmBgLo = 0x1BC00, kLmBgHi = 0x1C300, kBgSize = 0x400 };
+
+static void RefillTilemaps(void) {
+  static uint8 keep[2 * kBgSize];
+  bool lm_bg = g_lunar_magic && Lm_Layer2IsBackground();
+  if (lm_bg) {
+    memcpy(keep, g_ram + kBgLo, sizeof(keep));  // (kBgHi follows kBgLo)
+    memcpy(g_ram + kBgLo, g_ram + kLmBgLo, kBgSize);
+    memcpy(g_ram + kBgHi, g_ram + kLmBgHi, kBgSize);
+  }
+  uint8 dir1 = camera_layer1_scrolling_direction, dir2 = camera_layer2_scrolling_direction;
+  InitializeLevelLayer1And2Tilemaps();
+  camera_layer1_scrolling_direction = dir1, camera_layer2_scrolling_direction = dir2;
+  if (lm_bg)
+    memcpy(g_ram + kBgLo, keep, sizeof(keep));
+}
+
 void SmwWide_Update(void) {
   uint8 mode = misc_game_mode;
   // Fading out (the title before its demo starts over or before the map, a level or a
@@ -215,18 +241,14 @@ void SmwWide_Update(void) {
   bool was_wide = (g_wide_l | g_wide_r) != 0;
   g_wide_l = l, g_wide_r = r;
   g_wide_overworld = mode >= 0x0C && mode <= 0x0E;
-  // The setting changed in the middle of a level: its tilemaps hold other columns than
-  // the picture now shows (SmwWide_TileCol0). Fill them again, as when the level loaded.
-  if (mode == 0x14 && was_wide != ((l | r) != 0) && !(misc_nmito_use_flag & 0xC0)) {
-    uint8 dir1 = camera_layer1_scrolling_direction, dir2 = camera_layer2_scrolling_direction;
-    InitializeLevelLayer1And2Tilemaps();
-    camera_layer1_scrolling_direction = dir1, camera_layer2_scrolling_direction = dir2;
-  }
+  if (mode == 0x14 && was_wide != ((l | r) != 0) && !(misc_nmito_use_flag & 0xC0))
+    RefillTilemaps();
 }
 
 int16 g_wide_oam_x[128];
 
 extern void (*kBufferScrollingTiles_Layer2_Init_PtrsLong05895E[32])(void);
+uint16 Lm_Layer2XAt(uint16 cam);  // lm.c
 
 int SmwWide_Cx(void) {
   if (!(g_wide_l | g_wide_r))
@@ -492,7 +514,13 @@ int SmwWide_BgDx(int layer) {
     // Only where layer 2 is a background picture (not level geometry), and doesn't move
     // with layer 1 already.
     if (kBufferScrollingTiles_Layer2_Init_PtrsLong05895E[misc_level_mode_setting & 31] !=
-        &BufferScrollingTiles_Layer2_Background || flag_layer2_horiz_scroll_level_setting == 1)
+        &BufferScrollingTiles_Layer2_Background)
+      return 0;
+    // Lunar Magic hacks have more speeds (>> 0-6, 3.40+ also x + x/5 and constant speeds):
+    // the background where the camera in the view's middle (cam - l + mid) puts it.
+    if (g_lunar_magic)
+      return (int16)(Lm_Layer2XAt(cam - l + mid) - Lm_Layer2XAt(cam)) - mid + l;
+    if (flag_layer2_horiz_scroll_level_setting == 1)
       return 0;
     if (flag_layer2_horiz_scroll_level_setting == 0)
       return l - mid;  // fixed (or moved by a scroll sprite): fixed to the view
@@ -771,9 +799,18 @@ int SmwWide_RandX(uint8 r) {
   return r * (256 + g_wide_l + g_wide_r) / 256 - g_wide_l;
 }
 
+// The view's extra pixels left of the window that the tilemaps are filled for, -1: none.
+// (The title screen's picture is wide with no extras for the game code: only tilemaps.)
+static int TileViewL(void) {
+  return g_wide_l | g_wide_r ? g_wide_l : g_wide_title_l | g_wide_title_r ? g_wide_title_l : -1;
+}
+
+bool SmwWide_TilesWide(void) {
+  return TileViewL() >= 0;
+}
+
 int SmwWide_TileCol0(void) {
-  // (The title screen's picture is wide with no extras for the game code: only tilemaps.)
-  int l = g_wide_l | g_wide_r ? g_wide_l : g_wide_title_l | g_wide_title_r ? g_wide_title_l : -1;
+  int l = TileViewL();
   if (l < 0)
     return -8;
   // The 32 columns from 3 left of the view's first one: 2 spare columns on each side of

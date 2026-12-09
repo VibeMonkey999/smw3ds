@@ -4,6 +4,13 @@
 #include "util.h"
 #include "config.h"
 #include "snes/snes.h"
+#ifdef SMW_AMK
+#include "smw_amk.h"
+#include "smw_amk_driver.h"
+#endif
+#ifdef SMW_UBERASM
+#include "smw_uberasm.h"
+#endif
 
 struct StateRecorder;
 
@@ -147,6 +154,9 @@ void ReadFromFile(FILE *f, void *data, size_t n) {
 
 void RtlReset(int mode) {
   snes_frame_counter = 0;
+#ifdef SMW_UBERASM
+  Uber_HoldCancel();  // a hack's code that held the frames (smw_uberasm.c)
+#endif
   snes_reset(g_snes, true);
   ppu_reset(g_my_ppu);
   if (!(mode & 1))
@@ -396,6 +406,10 @@ void RtlStopReplay(void) {
   StateRecorder_StopReplay(&state_recorder);
 }
 
+#ifdef RTL_TAS_INPUT
+bool g_rtl_tas_input;
+#endif
+
 bool RtlRunFrame(uint32 inputs) {
 
   if (g_did_finish_level_hook) {
@@ -408,12 +422,19 @@ bool RtlRunFrame(uint32 inputs) {
       SmwLoadNextPlaybackSnapshot();
   }
 
+#ifdef RTL_TAS_INPUT
+  // A TAS's input as the movie has it (tools/tas: a SNES pad can press both): no filter.
+  if (!g_rtl_tas_input) {
+#endif
   // Avoid up/down and left/right from being pressed at the same time
   if ((inputs & 0x30) == 0x30) inputs ^= 0x30;
   if ((inputs & 0xc0) == 0xc0) inputs ^= 0xc0;
   // Player2
   if ((inputs & 0x30000) == 0x30000) inputs ^= 0x30000;
   if ((inputs & 0xc0000) == 0xc0000) inputs ^= 0xc0000;
+#ifdef RTL_TAS_INPUT
+  }
+#endif
 
   bool is_replay = state_recorder.replay_mode;
 
@@ -465,6 +486,9 @@ void RtlSaveSnapshot(const char *filename, bool saving_with_bug) {
 }
 
 static void RtlLoadFromFile(FILE *f, bool replay) {
+#ifdef SMW_UBERASM
+  Uber_HoldCancel();  // a hack's code that held the frames (a state has no 65816 registers)
+#endif
   RtlApuLock();
 
   StateRecorder_Load(&state_recorder, f, replay);
@@ -782,6 +806,50 @@ static void RtlResetApuQueue_Locked(void) {
   APU_QUEUE_UNLOCK();
 }
 
+#ifdef SMW_AMK
+// AddmusicK (smw_amk.c): the hack's 65816 code talks to the real SPC700 in handshakes.
+// Meanwhile the APU runs in step with that code (as in upstream's uploads): the port
+// values written so far go in at once (queued frames are dropped) and the audio thread
+// leaves the APU alone. At the end the queue starts again from the APU's ports.
+void RtlApuBeginSync(void) {
+  RtlApuLock();
+  if (!g_is_uploading_apu) {
+    APU_QUEUE_LOCK();
+    memcpy(g_snes->apu->inPorts, g_apu_write.ports, 4);
+    g_apu_queue_size = 0;
+    APU_QUEUE_UNLOCK();
+    AmkDrv_BeginExternal(g_snes->apu);  // a tick in C still running: settled first
+    g_is_uploading_apu = true;
+  }
+  RtlApuUnlock();
+}
+
+void RtlApuEndSync(void) {
+  RtlApuLock();
+  if (g_is_uploading_apu) {
+    g_is_uploading_apu = false;
+    RtlResetApuQueue_Locked();
+  }
+  RtlApuUnlock();
+}
+
+#ifdef AMK_CHECK
+// tools/amk-c-check.sh (smw_amk_c.c): the queue saved / put back, to run an AddmusicK
+// routine twice from the same state. buf: 128 bytes, the ports being written first.
+void RtlApuQueueState(uint8 *buf, bool restore) {
+  uint8 *p = buf;
+#define AMK_Q(x) (restore ? memcpy(&(x), p, sizeof(x)) : memcpy(p, &(x), sizeof(x))), p += sizeof(x)
+  AMK_Q(g_apu_write);
+  AMK_Q(g_apu_write_ents);
+  AMK_Q(g_apu_write_ent_pos);
+  AMK_Q(g_apu_queue_size);
+  AMK_Q(g_apu_time_since_empty);
+  AMK_Q(g_is_uploading_apu);
+#undef AMK_Q
+}
+#endif
+#endif
+
 void RtlApuUpload(const uint8 *p) {
   RtlApuLock();
   if (!g_custom_music) {
@@ -825,10 +893,16 @@ void RtlSaveMusicStateToRam_Locked(void) {
     g_spc_player->copy_vars(g_spc_player, true);
     memcpy(g_snes->apu->dsp->ram, g_spc_player->dsp->ram, sizeof(Dsp) - offsetof(Dsp, ram));
     memcpy(g_snes->apu->ram, g_spc_player->ram, 65536);
+#ifdef SPC_DECODE_CACHE
+    spc_dcFlush();  // (ARAM replaced: snes/spc.c's decode cache)
+#endif
     memcpy(g_snes->apu->inPorts, g_spc_player->input_ports, 4);
   }
 }
 
+#ifdef SMW_LM_OLD
+extern bool g_rom_alone;  // smw_cpu_infra.c: compare mode's ROM side alone, as on a console
+#endif
 void RtlRenderAudio(int16 *audio_buffer, int samples, int channels) {
   assert(channels == 2);
   RtlApuLock();
@@ -836,7 +910,19 @@ void RtlRenderAudio(int16 *audio_buffer, int samples, int channels) {
   RtlPopApuState_Locked();
 
   if (!g_use_my_apu_code) {
+#ifdef SMW_AMK
+    if (g_amk_active) {  // AddmusicK hacks: the real SPC700 (smw_amk.c)
+      if (!g_is_uploading_apu)
+        Amk_RenderAudio(audio_buffer, samples);
+      else  // the main thread is uploading a song: silence, not the last block again
+        memset(audio_buffer, 0, samples * channels * sizeof(int16));
+    } else
+#endif
+#ifdef SMW_LM_OLD
+    if (!g_is_uploading_apu || g_rom_alone) {  // (the ROM alone: its APU is always in step)
+#else
     if (!g_is_uploading_apu) {
+#endif
       while (g_snes->apu->dsp->sampleOffset < 534)
         apu_cycle(g_snes->apu);
       dsp_getSamples(g_snes->apu->dsp, audio_buffer, samples);
@@ -856,9 +942,21 @@ void RtlCheat(char c) {
   }
 }
 
+// RTL_SAVE_DIR_HOOK: the battery save goes to the folder RtlSaveDir() names (the 3DS port:
+// one per ROM, so a hack can't overwrite the unmodified game's saves). Without the flag:
+// "saves", exactly as upstream.
+#ifdef RTL_SAVE_DIR_HOOK
+const char *RtlSaveDir(void);
+#define RTL_SAVE_DIR RtlSaveDir()
+#define RTL_SAVE_PATH_MAX 192
+#else
+#define RTL_SAVE_DIR "saves"
+#define RTL_SAVE_PATH_MAX 64
+#endif
+
 void RtlReadSram(void) {
-  char filename[64];
-  snprintf(filename, sizeof(filename), "saves/%s.srm", g_rtl_game_info->title);
+  char filename[RTL_SAVE_PATH_MAX];
+  snprintf(filename, sizeof(filename), "%s/%s.srm", RTL_SAVE_DIR, g_rtl_game_info->title);
   FILE *f = fopen(filename, "rb");
   if (f) {
     if (fread(g_sram, 1, g_sram_size, f) != g_sram_size)
@@ -867,12 +965,22 @@ void RtlReadSram(void) {
     ByteArray_Resize(&state_recorder.base_snapshot, g_sram_size);
     memcpy(state_recorder.base_snapshot.data, g_sram, g_sram_size);
   }
+#ifdef SMW_UBERASM
+  Uber_ReadSram();  // a hack's own SRAM (smw_uberasm.c), from the same folder
+#endif
 }
 
+#ifdef SMW_UBERASM
+// The battery save's folder, for smw_uberasm.c's file of a hack's own SRAM.
+const char *RtlSramDir(void) {
+  return RTL_SAVE_DIR;
+}
+#endif
+
 void RtlWriteSram(void) {
-  char filename[64], filename_bak[64];
-  snprintf(filename, sizeof(filename), "saves/%s.srm", g_rtl_game_info->title);
-  snprintf(filename_bak, sizeof(filename_bak), "saves/%s.srm.bak", g_rtl_game_info->title);
+  char filename[RTL_SAVE_PATH_MAX], filename_bak[RTL_SAVE_PATH_MAX];
+  snprintf(filename, sizeof(filename), "%s/%s.srm", RTL_SAVE_DIR, g_rtl_game_info->title);
+  snprintf(filename_bak, sizeof(filename_bak), "%s/%s.srm.bak", RTL_SAVE_DIR, g_rtl_game_info->title);
   rename(filename, filename_bak);
   FILE *f = fopen(filename, "wb");
   if (f) {
@@ -973,6 +1081,25 @@ static const uint8 *SimpleHdma_GetPtr(uint32 p) {
     }
     if (p < 0x2000)
       return g_ram + p;
+#ifdef SMW_UBERASM
+    // A hack's UberASM HDMA tables: anywhere in RAM or the ROM (smw_uberasm.c); also the
+    // hack's own code on the PC runner's SNES (--rom: its Nintendo Presents gradients).
+    if (g_uber_active || g_snes->cart->rom) {
+      uint8 bank = p >> 16;
+      if (bank == 0x7e || bank == 0x7f)
+        return g_ram + (p & 0x1ffff);
+      if ((bank < 0x40 || (bank >= 0x80 && bank < 0xc0)) && (p & 0xffff) < 0x2000)
+        return g_ram + (p & 0x1fff);
+      if (g_uber_active && ((bank >= 0x70 && bank < 0x7e) || bank >= 0xf0) && !(p & 0x8000)) {
+        const uint8 *sram = Uber_SramPtr(p);  // the hack's SRAM (ysq: its HDMA tables at $73:4000+)
+        if (sram)
+          return sram;
+      }
+      Cart *cart = g_snes->cart;
+      if (cart->rom && (p & 0x8000))
+        return cart->rom + ((((p >> 16) & 0x7f) << 15 | (p & 0x7fff)) & (cart->romSize - 1));
+    }
+#endif
   }
   printf("SimpleHdma_GetPtr: bad addr 0x%x\n", p);
   return NULL;
@@ -1017,6 +1144,12 @@ void SimpleHdma_DoLine(SimpleHdma *c) {
     if(c->mode & 0x40) {
       c->indir_ptr = SimpleHdma_GetPtr(c->indir_bank << 16 | c->table[0] | c->table[1] * 256);
       c->table += 2;
+#ifdef SMW_UBERASM
+      if (c->indir_ptr == NULL) {  // a hack's indirect table where nothing is mapped: the channel stops
+        c->table = NULL;
+        return;
+      }
+#endif
     }
     do_transfer = true;
   }

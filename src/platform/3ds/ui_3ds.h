@@ -24,6 +24,11 @@ enum { kUiTransparent = 0xf81f };
 
 // Builds the font from the game graphics in the assets (call after the assets are loaded).
 void Ui_Init(void);
+// Before any game data is loaded (the ROM picker): libctru's console font (zlib
+// license, part of the program), mixed case, with the same black outline. Ui_Init
+// replaces it with the game's font.
+void Ui_InitFallbackFont(void);
+bool Ui_UsingFallbackFont(void);
 // Takes over the bottom screen from the text console (stdout goes to the debug log), or
 // gives it back (error screens print there). Needs Bottom_Init.
 void Ui_TakeScreen(void);
@@ -31,8 +36,9 @@ void Ui_ReleaseScreen(void);
 
 void Ui_FillRect(int x, int y, int w, int h, uint16_t color);
 void Ui_FrameRect(int x, int y, int w, int h, uint16_t color);  // 1-pixel border
-// Text in the game's bold font (upper case; lower case is drawn as upper case). Scale 1
-// or 2. Returns the x after the last character.
+// Text in the game's bold font (upper case; lower case is drawn as upper case), or the
+// fallback font (mixed case; bytes 0x80-0xFF as '?'). Scale 1 or 2. Returns the x after
+// the last character.
 int Ui_Text(int x, int y, const char *s, uint16_t color, int scale);
 int Ui_TextWidth(const char *s, int scale);
 // The screen's picture (layout as below) and whether it changed since the last Takes.

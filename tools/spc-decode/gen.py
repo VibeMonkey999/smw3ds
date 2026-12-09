@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Generates src/snes/spc_decode_ops.h from src/snes/spc.c (the development notes 2026-12-07,
+"decode once" for the SPC700): spc_doOpcode's cases, its addressing modes, operations and
+stack helpers, rewritten for the decode cache (spc_decode.h):
+  - operand bytes from the decoded instruction (SdIns) instead of spc_readOpcode, the
+    program counter and the cycles in the run loop's locals (c->pc, c->cu), advanced as
+    spc.c advances them (an I/O read sees the same pc: spc_readIo's idle-loop hint);
+  - immediate operands from the SdIns too (spc.c reads them from ARAM at the pc: the same
+    byte, the instruction's own; logged as that read in the check mode);
+  - memory through dc_read/dc_write (spc_read/spc_write's plain RAM path inline, the rest
+    through spc_readIo/spc_writeIo);
+  - each case ends with DC_NEXT (the next decoded instruction), DC_COND (a branch: the next
+    one or the target) or DC_JUMP (the target, looked up).
+Nothing else changes: the same statements in the same order, so the decoded path does what
+spc_runOpcode does (checked side by side: SPC_DC_CHECK, SMW_SPC_CACHE_CHECK=1; and
+tools/spc-decode/fuzz.c).
+
+  python3 tools/spc-decode/gen.py           (after a change to spc.c's opcodes)
+  python3 tools/spc-decode/gen.py --check   (exit 1 if spc_decode_ops.h isn't up to date)
+"""
+import os, re, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SRC = os.path.join(ROOT, 'src', 'snes', 'spc.c')
+OUT = os.path.join(ROOT, 'src', 'snes', 'spc_decode_ops.h')
+
+# Not decoded: SLEEP and STOP (spc_runOpcode runs them and the stopped SPC700).
+PLAIN_OPS = {0xef, 0xff}
+# spc.c's functions that touch memory, the program counter or the cycles: copied as dc_
+# versions. The rest (spc_setZN, spc_getFlags, spc_setFlags) are used as they are.
+PURE = {'setZN', 'getFlags', 'setFlags'}
+
+
+def func(src, name):
+  m = re.search(r'\nstatic (\w+) spc_%s\(Spc\* spc(?:, ([^)]*))?\) \{\n(.*?)\n\}\n' % name, src, re.S)
+  assert m, name
+  return m.group(1), m.group(2), m.group(3)
+
+
+class Fetch:
+  """Rewrites the opcode fetches of a body in order: byte positions from `base` on."""
+  def __init__(self, lens, base=1):
+    self.pos = base
+    self.lens = lens
+
+  def sub(self, text):
+    def one(m):
+      tok = m.group(0)
+      if tok.startswith('spc_readOpcodeWord'):
+        assert self.pos == 1, 'word fetch at byte %d' % self.pos
+        self.pos += 2
+        return 'DC_FETCHW(ins)'
+      if tok.startswith('spc_readOpcode'):
+        p = self.pos
+        assert p in (1, 2), p
+        self.pos += 1
+        return 'DC_FETCH%d(ins)' % p
+      if tok == 'spc->pc++':  # an operand's address (the immediate's byte)
+        self.pos += 1
+        return 'c->pc++'
+      name = re.match(r'spc_adr(\w+)\(', tok).group(1)  # an addressing mode: its fetches
+      assert self.pos == 1, (name, self.pos)
+      self.pos += self.lens[name]
+      return 'dc_adr%s(' % name
+    return re.sub(r'spc_readOpcodeWord\(spc\)|spc_readOpcode\(spc\)|spc->pc\+\+|spc_adr\w+\(', one, text)
+
+
+def common(text, names):
+  """The memory helpers and operations -> dc_ versions; pc and cycles -> the locals."""
+  text = re.sub(r'\bspc_(%s)\(spc(, |\))' % '|'.join(names), lambda m: 'dc_%s(c%s' % (m.group(1), m.group(2)), text)
+  text = re.sub(r'\bdc_adr(\w+)\(spc(, |\))', lambda m: 'dc_adr%s(c, ins%s' % (m.group(1), m.group(2)), text)
+  text = text.replace('spc->cyclesUsed', 'c->cu').replace('spc->pc', 'c->pc')
+  return text
+
+
+def main():
+  src = open(SRC, newline='').read().replace('\r', '')
+  m = re.search(r'cyclesPerOpcode\[256\] = \{(.*?)\};', src, re.S)
+  cycles = [int(v) for v in re.findall(r'\d+', m.group(1))]
+  assert len(cycles) == 256
+  sw = src[src.index('static void spc_doOpcode(Spc* spc, uint8_t opcode) {'):]
+  # Groups of case labels with one body: (ops, title, body)
+  groups = []
+  for m in re.finditer(r'((?:    case 0x[0-9a-f]{2}:(?: \{ //[^\n]*)?\n)+)(.*?)\n    \}\n', sw, re.S):
+    labels = re.findall(r'case (0x[0-9a-f]{2}):', m.group(1))
+    title = re.search(r'\{ // ([^\n]*)', m.group(1)).group(1)
+    body = m.group(2)
+    body = '\n'.join(l[6:] if l.startswith('      ') else l.strip() for l in body.split('\n'))
+    assert body.rstrip().endswith('break;'), labels
+    body = body.rstrip()[:-len('break;')].rstrip()
+    groups.append(([int(x, 16) for x in labels], title, body))
+  assert sorted(op for g in groups for op in g[0]) == list(range(256))
+
+  # The helpers: memory, pc and cycles (spc_readOpcode/Word and spc_read/spc_write are the
+  # run loop's own: DC_FETCH*, dc_read, dc_write).
+  helpers = ['doBranch', 'pullByte', 'pushByte', 'pullWord', 'pushWord', 'readWord', 'writeWord']
+  ops = sorted(set(re.findall(r'\nstatic void spc_(\w+)\(Spc\* spc, uint16_t (?:adr|dst)', src)) - set(helpers) - {'read', 'write'})
+  names = ['read', 'write'] + helpers + ops
+  out = ['// Generated by tools/spc-decode/gen.py from spc.c (spc_doOpcode, the addressing modes,',
+         '// the operations): do not edit. Included twice by spc_decode.h: the functions, then',
+         '// (DC_OPS_CASES) the switch cases of its run loop.', '', '#ifndef DC_OPS_CASES', '']
+  for name in helpers + ops:
+    ret, args, body = func(src, name)
+    assert 'readOpcode' not in body, name
+    out.append('DC_INLINE %s dc_%s(SdCtx *c%s) {\n  Spc *spc = c->spc;\n%s\n}\n' % (
+      ret, name, ', ' + args if args else '', common(body, names)))
+  # Addressing modes: the operands from the decoded instruction.
+  lens = {}
+  for m in re.finditer(r'\nstatic (uint\d+_t) spc_adr(\w+)\(Spc\* spc([^)]*)\) \{\n(.*?)\n\}\n', src, re.S):
+    ret, name, args, body = m.groups()
+    f = Fetch({})
+    body = f.sub(body)
+    lens[name] = f.pos - 1
+    if name == 'Imm':
+      continue  # (the immediate's value from the SdIns: below)
+    out.append('DC_INLINE %s dc_adr%s(SdCtx *c, const SdIns *ins%s) {\n  Spc *spc = c->spc;\n%s\n}\n' % (
+      ret, name, args, common(body, names)))
+  # Operations with an immediate operand (spc_adrImm, or the source of spc_adrDpImm): the
+  # value from the SdIns where spc.c reads it from ARAM (dc_imm: also the check's log).
+  imm_ops = set()
+  for ops_, title, body in groups:
+    for mm in re.finditer(r'spc_(\w+)\(spc, spc_adrImm\(spc\)\)', body):
+      imm_ops.add((mm.group(1), 'adr'))
+    if 'spc_adrDpImm' in body:
+      mm = re.search(r'spc_(\w+)\(spc, dst, src\);', body)
+      if mm:
+        imm_ops.add((mm.group(1), 'src'))
+  for name, var in sorted(imm_ops):
+    _, args, body = func(src, name)
+    assert body.count('spc_read(spc, %s)' % var) == 1, name
+    body = body.replace('spc_read(spc, %s)' % var, 'dc_imm(c, %s, imm)' % var)
+    out.append('DC_INLINE void dc_%s_imm(SdCtx *c, %s, uint8_t imm) {\n  Spc *spc = c->spc;\n%s\n}\n' % (
+      name, args, common(body, names)))
+  out.append('#else')
+
+  oplen = [0] * 256
+  kinds = {}
+  for ops_, title, body in groups:
+    cyc = {cycles[o] for o in ops_}
+    assert len(cyc) == 1, ops_
+    cyc = cyc.pop()
+    f = Fetch(lens)
+    # (fetch positions: from the plain body, in order)
+    body2 = f.sub(body)
+    n = f.pos - 1
+    for o in ops_:
+      oplen[o] = 1 + n
+    if ops_[0] in PLAIN_OPS:
+      assert len(ops_) == 1 and 'stopped' in body
+      continue
+    if 'spc_doBranch' in body:
+      kind = 'COND'
+    elif re.search(r'spc->pc (\+)?= ', body):
+      kind = 'JUMP'
+    else:
+      kind = 'NEXT'
+    for o in ops_:
+      kinds[o] = kind
+    # Immediate operands.
+    body2 = re.sub(r'dc_adrImm\(spc\)\)', 'XX', body2)  # (placeholder, below)
+    body2 = re.sub(r'spc_(\w+)\(spc, XX', lambda mm: 'dc_%s_imm(c, c->pc++, DC_IMM1(ins))' % mm.group(1), body2)
+    if 'dc_adrDpImm' in body2:
+      body2 = re.sub(r'spc_(\w+)\(spc, dst, src\);', lambda mm: 'dc_%s_imm(c, dst, src, DC_IMM1(ins));' % mm.group(1), body2)
+      body2 = body2.replace('spc_read(spc, src)', 'dc_imm(c, src, DC_IMM1(ins))')
+    assert 'XX' not in body2 and 'adrImm' not in body2, title
+    body2 = common(body2, names)
+    # An operand fetched after a write (DBNZ dp,rel: the write can be to its own operand):
+    # fetched from ARAM as spc.c does, not from the SdIns.
+    w = body2.find('dc_write(')
+    if w >= 0:
+      body2 = body2[:w] + re.sub(r'DC_FETCH(\d)\(ins\)', r'DC_FETCH_LATE\1(ins)', body2[w:])
+    # BRA: spc.c's "spc->pc += (int8_t) spc_readOpcode(spc)" (the call first: the offset is
+    # from the next instruction) without the fetch's pc++ unsequenced in one expression.
+    body2 = re.sub(r'c->pc \+= \(int8_t\) (DC_FETCH\d\(ins\));', r'int8_t rel = (int8_t) \1;\nc->pc += rel;', body2)
+    assert 'readOpcode' not in body2 and 'cyclesUsed' not in body2 and 'spc->pc' not in body2, title
+    if len(ops_) > 1:
+      assert 'opcode' in body2
+      body2 = 'const uint8_t opcode = (uint8_t)ins->h;\n' + body2
+    else:
+      assert not re.search(r'\bopcode\b', body2), title
+    tail = {'NEXT': 'DC_NEXT(%d);' % (1 + n), 'COND': 'DC_COND(%d);' % (1 + n), 'JUMP': 'DC_JUMP;'}[kind]
+    labels = ' '.join('case 0x%02x:' % o for o in ops_)
+    out.append('%s { /* %s */' % (labels, title.strip()))
+    out.append('  c->cu = %d;' % cyc)
+    out.extend('  ' + l for l in body2.split('\n') if l.strip())
+    out.append('  ' + tail)
+    out.append('}')
+  out.append('#endif')
+  out.append('')
+  out.append('#ifndef DC_OPS_CASES')
+  out.append('// Instruction length; bit 7: the instruction jumps (the decoded block ends after it).')
+  out.append('static const uint8_t kSdLen[256] = {')
+  vals = [oplen[o] | (0x80 if kinds.get(o) == 'JUMP' else 0) for o in range(256)]
+  for r in range(0, 256, 16):
+    out.append('  ' + ', '.join('0x%02x' % v for v in vals[r:r + 16]) + ',')
+  out.append('};')
+  out.append('#define SD_PLAIN_OP(op) (%s)' % ' || '.join('(op) == 0x%02x' % o for o in sorted(PLAIN_OPS)))
+  out.append('#endif')
+  text = '\n'.join(out) + '\n'
+  # Sanity: the SPC700's instruction lengths.
+  known = {0x00: 1, 0x01: 1, 0x02: 2, 0x03: 3, 0x04: 2, 0x05: 3, 0x06: 1, 0x07: 2, 0x08: 2, 0x09: 3, 0x0a: 3,
+           0x0e: 3, 0x0f: 1, 0x10: 2, 0x18: 3, 0x1a: 2, 0x1f: 3, 0x2e: 3, 0x2f: 2, 0x3f: 3, 0x4f: 2, 0x5f: 3,
+           0x6e: 3, 0x6f: 1, 0x7f: 1, 0x8f: 3, 0xba: 2, 0xc4: 2, 0xc5: 3, 0xde: 3, 0xfa: 3, 0xfe: 2, 0xe8: 2}
+  for o, l in known.items():
+    assert oplen[o] == l, (hex(o), oplen[o], l)
+  if '--check' in sys.argv[1:]:
+    same = os.path.exists(OUT) and open(OUT).read() == text
+    print('spc_decode_ops.h is %s' % ('up to date' if same else 'NOT up to date: run tools/spc-decode/gen.py'))
+    sys.exit(0 if same else 1)
+  open(OUT, 'w').write(text)
+  print('wrote', OUT)
+
+
+if __name__ == '__main__':
+  main()

@@ -1,8 +1,11 @@
 #include "consts.h"
 #include "funcs.h"
 #include "smw_rtl.h"
+#include "smw_randomizer.h"
+#include "smw_amk.h"
 #include "variables.h"
 #include "assets/smw_assets.h"
+#include "lm_old.h"  // LM_333, LM_TILEMAPS: Lunar Magic before 3.00 (SMW_LM_OLD)
 
 static FuncU8 *const kSpr0C5_BigBooBoss_BigBooBossPtrs[7] = {
     &Spr0C5_BigBooBoss_StoppedBeforeFadeIn,
@@ -403,7 +406,7 @@ void Spr0C5_BigBooBoss(uint8 k) {  // 038087
   } else {
     ++misc_currently_active_boss_end_cutscene;
     timer_end_level = -1;
-    io_music_ch1 = 11;
+    io_music_ch1 = AMK_SONG(0x3809D, 11);
   }
 }
 
@@ -483,7 +486,7 @@ void Spr0C5_BigBooBoss_Hurt(uint8 k) {  // 03818b
     ++spr_table00c2[k];
     spr_decrementing_table1540[k] = 8;
     InitializeNormalSpriteRAMTables_YXPPCCCTAndPropertyTables(k);
-    if (++spr_table1534[k] == 3) {
+    if (++spr_table1534[k] == RANDO_BOSS(bigboo_hits, 3)) {
       spr_table00c2[k] = 6;
       DespawnNonBossSprites();
     }
@@ -1522,7 +1525,7 @@ void Spr0B1_CreateEatBlock(uint8 k) {  // 039284
   uint8 v2 = 4;
   if (flag_active_create_eat_block != 0xFF) {
     if (!(flag_sprites_locked | counter_global_frames & 3))
-      io_sound_ch2 = 4;
+      AMK_STORE(0x392B8, io_sound_ch2, 4);
     v2 = spr_table157c[k];
   }
   if (!flag_sprites_locked) {
@@ -1560,6 +1563,12 @@ void Spr0B1_CreateEatBlock(uint8 k) {  // 039284
           uint8 v6 = kSpr0B1_CreateEatBlock_SubmapMovementData[v5];
           if (!ow_players_map[player_current_character])
             v6 = kSpr0B1_CreateEatBlock_MainMapMovementData[v5];
+#ifdef SMW_RANDOMIZER
+          if (RANDO_ON && g_rando_ow.block_paths) {  // fixBlockPaths: by translevel
+            uint16 tab = g_rando_ow.block_tab[ow_level_number_lo >= g_rando_ow.block_trans ? 0 : 1];
+            v6 = Rando_RomByte(0x030000 | (uint16)(tab + v5));
+          }
+#endif
           spr_table1602[k] = v6;
           spr_table1570[k] = v6 >> 4;
           spr_table157c[k] = v6 & 3;
@@ -1868,13 +1877,13 @@ void Spr0A9_Reznor(uint8 k) {  // 039890
       misc_mode7_tilemap_index = 44;
       UpdateMode7SpriteAnimations(0);
       k = 7;
-      misc_m7_rotation = (misc_m7_rotation + 1) & 0x1FF;
+      misc_m7_rotation = (misc_m7_rotation + RANDO_BOSS(reznor_step, 1)) & 0x1FF;
       uint8 v1 = spr_decrementing_table163e[7];
       if (v1) {
         if (v1 == 1) {
           --misc_currently_active_boss_end_cutscene;
           timer_end_level = -1;
-          io_music_ch1 = 11;
+          io_music_ch1 = AMK_SONG(0x398E7, 11);
           return;
         }
       } else if (spr_table151c[4] + spr_table151c[5] + spr_table151c[6] + spr_table151c[7] == 4) {
@@ -1914,7 +1923,12 @@ void Spr0A9_Reznor(uint8 k) {  // 039890
       SetSprXPos(k, xpos);
       spr_table1528[k] = spr_xpos_lo[k] - v13;
 
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      // $03:99DB: ADC #$20 adds the carry of the ADC $2C before (PHP'd for the high byte) (issue 20261208-105726)
+      SetSprYPos(k, mirror_m7_center_ypos + (int8)v6 + 32 + (((uint8)mirror_m7_center_ypos + v6) >> 8));
+#else
       SetSprYPos(k, mirror_m7_center_ypos + (int8)v6 + 32);
+#endif
 
       if (spr_table151c[k]) {
         SolidSpriteBlock(k);
@@ -2338,7 +2352,7 @@ void Spr0A0_ActivateBowserBattle_Init(uint8 k) {  // 03a0f1
   InitializeNormalSpriteRAMTables(k);
   spr_xoffscreen_flag[k] = 0;
   SetSprXYPos(k, 0xd0, -0x80);
-  spr_table187b[k] = 2;
+  spr_table187b[k] = RANDO_BOSS(bowser_hits1, 2);
   spr_table00c2[k] = 3;
   InitializeMode7TilemapsAndPalettes(k);
 }
@@ -2547,7 +2561,7 @@ uint8 Spr0A0_ActivateBowserBattle_ReturnsTwice_03A5AD(uint8 k) {  // 03a5ad
           sprites_tile_priority = 0;
         }
         if (bowserbattle_var14b6 == 0x80) {
-          io_sound_ch3 = 9;
+          AMK_SFX(0x3A603, io_sound_ch3, 9);
           Spr0A0_ActivateBowserBattle_03A61D(k);
         }
         return true;
@@ -2581,7 +2595,7 @@ uint8 Spr0A0_ActivateBowserBattle_ReturnsTwice_03A661(uint8 k) {  // 03a661
           spr_xspeed[k] = 0;
           return res;
         }
-        spr_table187b[k] = 2;
+        spr_table187b[k] = RANDO_BOSS(bowser_hits2, 2);
         spr_table151c[k] = 1;
         v1 = 0x80;
         spr_decrementing_table1540[k] = 0x80;
@@ -2627,7 +2641,7 @@ void Spr0A0_ActivateBowserBattle_State01_SwoopOut(uint8 k) {  // 03a6f8
   uint8 v1 = spr_decrementing_table1540[k];
   if (v1) {
     if (v1 == 1)
-      io_music_ch1 = 23;
+      io_music_ch1 = AMK_SONG(0x3A702, 23);
     spr_table1570[k] = kSpr0A0_ActivateBowserBattle_DATA_03A6F0[v1 >> 4];
     spr_xspeed[k] = 0;
     spr_yspeed[k] = 0;
@@ -2660,7 +2674,7 @@ LABEL_18:
       spr_table151c[k] = 3;
       bowserbattle_var14b0 = 0x80;
       bowserbattle_var14b7 = GetRand() & 0xF0;
-      io_music_ch1 = 29;
+      io_music_ch1 = AMK_SONG(0x3A7A8, 29);
     }
   }
 }
@@ -2688,7 +2702,7 @@ void Spr0A0_ActivateBowserBattle_State03_DropFireballs(uint8 k) {  // 03a7ad
       io_sound_ch3 = kSpr0A0_ActivateBowserBattle_RainingFireSounds[v3 >> 5];
     }
   } else {
-    io_music_ch1 = 24;
+    io_music_ch1 = AMK_SONG(0x3A7C2, 24);
     spr_table151c[k] = 2;
     SetSprYPos(k, 24);
     misc_m7_angle = 0x808;
@@ -2717,7 +2731,7 @@ void Spr0A0_ActivateBowserBattle_State02_SwoopIn(uint8 k) {  // 03a84b
       spr_table1594[k] = v1 - 63;
     } else {
       if (v1 == 63)
-        io_music_ch1 = kSpr0A0_ActivateBowserBattle_RainingFireSounds[bowserbattle_var14b4 + 1];
+        io_music_ch1 = AMK_SONG(0x3A842 + bowserbattle_var14b4, kSpr0A0_ActivateBowserBattle_RainingFireSounds[bowserbattle_var14b4 + 1]);
       spr_table1570[k] = kSpr0A0_ActivateBowserBattle_DuckingAnimationFrames[v1 >> 3];
     }
   } else {
@@ -2738,9 +2752,16 @@ void Spr0A0_ActivateBowserBattle_03A8D6(uint8 k) {  // 03a8d6
     if (--j == 1)
       return;
   }
+#ifdef SMW_RANDOMIZER
+  // randomizePowerups: Peach's item; removeAllPowerups: no sound, no sprite (status 0)
+  io_sound_ch1 = g_rando ? Rando_RomByte(0x03A8E4) : 16;
+  spr_current_status[j] = g_rando ? Rando_RomByte(0x03A8E9) : 8;
+  spr_spriteid[j] = g_rando ? Rando_RomByte(0x03A8EE) : 116;
+#else
   io_sound_ch1 = 16;
   spr_current_status[j] = 8;
   spr_spriteid[j] = 116;
+#endif
   SetSprXPos(j, GetSprXPos(k) + 4);
   SetSprYPos(j, GetSprYPos(k) + 24);
   InitializeNormalSpriteRAMTables(j);
@@ -2841,7 +2862,7 @@ void Spr0A0_ActivateBowserBattle_State05_ClownCarMalfunction(uint8 k) {  // 03ab
   if (v1) {
     if (v1 >= 0x40) {
       if (v1 == 94)
-        io_music_ch1 = 27;
+        io_music_ch1 = AMK_SONG(0x3ABF4, 27);
       if (!spr_decrementing_table1564[k])
         spr_decrementing_table1564[k] = 18;
     }
@@ -2872,7 +2893,7 @@ void Spr0A0_ActivateBowserBattle_State06_DropPeachAndFlyOff(uint8 k) {  // 03ac0
     if ((counter_global_frames & 3) == 0) {
       if ((uint8)misc_m7_angle >= 0x80) {
         if (!spr_table164a[k]) {
-          io_music_ch1 = 28;
+          io_music_ch1 = AMK_SONG(0x3AC53, 28);
           ++spr_table164a[k];
         }
         spr_xpos_hi[k] = -2;
@@ -2950,7 +2971,13 @@ void Spr07C_PrincessPeach_FloatingDown(uint8 k) {  // 03ad37
     mextspr_spriteid[j] = 5;
     uint8 r = GetRand();
     SetHiLo(&mextspr_xpos_hi[j], &mextspr_xpos_lo[j], GetSprXPos(k) + (r & 0x1F) - 8);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    // $03:AD9B: ADC $D8,x adds the carry of the x's high byte ADC $00 (set for a -8..-1) (issue 20261208-105726)
+    SetHiLo(&mextspr_ypos_hi[j], &mextspr_ypos_lo[j], GetSprYPos(k) + (misc_random_byte2 & 0x1F) +
+            (((uint32)GetSprXPos(k) + (uint16)((r & 0x1F) - 8)) >> 16));
+#else
     SetHiLo(&mextspr_ypos_hi[j], &mextspr_ypos_lo[j], GetSprYPos(k) + (misc_random_byte2 & 0x1F));
+#endif
     mextspr_yspeed[j] = 0;
     mextspr_timer[j] = 23;
   }
@@ -3028,12 +3055,12 @@ void Spr07C_PrincessPeach_DisplayMessage(uint8 k) {  // 03aeaf
   Spr07C_PrincessPeach_DisplayPeachRescueMessage();
   if (!spr_decrementing_table1540[k]) {
     uint8 v1 = spr7c_princess_peach_current_letter;
-    if ((uint8)spr7c_princess_peach_current_letter == 84) {
+    if ((uint8)spr7c_princess_peach_current_letter == RANDO_BOSS(peach_letters, 84)) {
       ++spr_table00c2[k];
       spr_decrementing_table1540[k] = 64;
     } else {
       LOBYTE(spr7c_princess_peach_current_letter) = spr7c_princess_peach_current_letter + 1;
-      spr_decrementing_table1540[k] = kSpr07C_PrincessPeach_DATA_03AE5B[v1];
+      spr_decrementing_table1540[k] = RANDO_BOSS(peach_time[v1], kSpr07C_PrincessPeach_DATA_03AE5B[v1]);
     }
   }
 }
@@ -3480,7 +3507,7 @@ void SubOffscreen_Bank03_03B85F(uint8 k, uint8 r3) {  // 03b85f
     }
   } else {
     uint16 y = GetSprYPos(k);
-    bool want_erase = g_lunar_magic ? LmHook_WantEraseSprite(k, y) : !sign8(((y + 80) >> 8) - 2);
+    bool want_erase = LM_333 ? LmHook_WantEraseSprite(k, y) : !sign8(((y + 80) >> 8) - 2);
     if (want_erase)
       goto LABEL_8;
     if ((spr_property_bits167a[k] & 4) == 0) {
@@ -3513,6 +3540,9 @@ void Spr054_ClimbingNetDoor_UpdateClimbingNetDoorTiles(uint8 k, uint8 a) {  // 0
 }
 
 void CheckIfBabyYoshiCanEatNormalSprite1(uint8 k) {  // 03c02f
+#ifdef SMW_FIX_UPSTREAM_BUGS
+  uint8 carry = 0;  // $03:C073's: the CMP #$78 (a power-up eaten: clear) or CMP #$05 (set) (issue 20261208-105726)
+#endif
   uint8 v1 = spr_table160e[k];
   spr_current_status[v1] = 0;
   io_sound_ch1 = 6;
@@ -3528,14 +3558,25 @@ void CheckIfBabyYoshiCanEatNormalSprite1(uint8 k) {  // 03c02f
   }
   uint8 v5 = ++spr_table1570[k];
   bool v3 = v5 >= 5;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+  carry = v3;
+#endif
   if (v5 == 5) {
 LABEL_6:
     yoshi_swallow_timer = 0;
     yoshi_yoshi_has_wings = 0;
     spr_spriteid[k] = 53;
+#ifdef SMW_RANDOMIZER
+    spr_current_status[k] = g_rando_pw.baby_yoshi_cop ? 53 : 8;  // removeYoshi: $35
+#else
     spr_current_status[k] = 8;
+#endif
     io_sound_ch3 = 31;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    SetSprYPos(k, GetSprYPos(k) - 16 - !carry);
+#else
     SetSprYPos(k, GetSprYPos(k) - 16);
+#endif
     uint8 v6 = spr_table15f6[k];
     InitializeNormalSpriteRAMTables(k);
     spr_table15f6[k] = v6 & 0xFE;
@@ -3662,6 +3703,12 @@ void TriggerHidden1up() {  // 03c2d9
 
 void Spr0C7_InvisibleMushroom(uint8 k) {  // 03c30f
   GetDrawInfoRes drt;
+#ifdef SMW_RANDOMIZER
+  if (g_rando_pw.invis_mushroom_gone) {  // removeAllPowerups: STZ $14C8,x : RTS
+    spr_current_status[k] = 0;
+    return;
+  }
+#endif
   if ((drt = GetDrawInfo_Bank23_ReturnsTwice(k)).idx == 0xff)
     return;
   if (CheckPlayerToNormalSpriteCollision(k) & 1) {
@@ -4110,7 +4157,7 @@ void Spr029_KoopaKid_WendyLemmy_State00_InPipe(uint8 k) {  // 03cc8a
       spr_table160e[k] = GetRand() & 0xF;
     uint8 v1 = kSpr029_KoopaKid_WendyLemmy_SpawningPositionIndexes[spr_table1570[k] | spr_table160e[k]];
     spr_xpos_lo[k] = kSpr029_KoopaKid_WendyLemmy_SpawningXPos[v1];
-    uint8 v2 = kSpr029_KoopaKid_WendyLemmy_LemmySpawningYPos[v1];
+    uint8 v2 = RANDO_BOSS(lemmy_ypos[v1], kSpr029_KoopaKid_WendyLemmy_LemmySpawningYPos[v1]);
     if (spr_table00c2[k] >= 6)
       v2 = 80;
     spr_ypos_lo[k] = v2;
@@ -4194,7 +4241,7 @@ void Spr029_KoopaKid_WendyLemmy_State04_Hurt(uint8 k) {  // 03ce0e
         io_sound_ch3 = 41;
       spr_table1602[k] = (counter_local_frames & 4) != 0;
     }
-  } else if (++spr_table1534[k] == 3) {
+  } else if (++spr_table1534[k] == RANDO_BOSS(wendy_hits, 3)) {
     spr_table151c[k] = 5;
     spr_yspeed[k] = 0;
     io_sound_ch1 = 35;
@@ -4227,7 +4274,7 @@ void Spr029_KoopaKid_WendyLemmy_State06_SinkingInLava(uint8 k) {  // 03ce89
     spr_current_status[k] = 0;
     ++misc_currently_active_boss_end_cutscene;
     timer_end_level = -1;
-    io_music_ch1 = 11;
+    io_music_ch1 = AMK_SONG(0x3CE9A, 11);
   }
   spr_yspeed[k] = 4;
   UpdateNormalSpritePosition_Y(k);
@@ -4244,7 +4291,7 @@ void Spr029_KoopaKid_WendyLemmy_CheckMarioStomp(uint8 k) {  // 03cea7
       io_sound_ch1 = 2;
       if (!spr_table1570[k]) {
         io_sound_ch3 = 40;
-        if (spr_table1534[k] == 2)
+        if (spr_table1534[k] == RANDO_BOSS(wendy_last_hit, 2))
           DespawnNonBossSprites();
       }
       spr_table151c[k] = 4;
@@ -4302,8 +4349,8 @@ void Spr07C_PrincessPeach_DisplayPeachRescueMessage() {  // 03d674
     do {
       int v2 = (uint16)(4 * v0) >> 1;
       OamEnt *oam = get_OamEnt(oam_buf, v1);
-      *(uint16 *)&oam->xpos = kSpr07C_PrincessPeach_MessageData[v2];
-      *(uint16 *)&oam->charnum = kSpr07C_PrincessPeach_MessageData[v2 + 1];
+      *(uint16 *)&oam->xpos = RANDO_BOSS(peach_text[v2], kSpr07C_PrincessPeach_MessageData[v2]);
+      *(uint16 *)&oam->charnum = RANDO_BOSS(peach_text[v2 + 1], kSpr07C_PrincessPeach_MessageData[v2 + 1]);
       sprites_oamtile_size_buffer[v1 >> 2] = 0;
       v1 += 4;
       --v0;

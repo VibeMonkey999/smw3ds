@@ -6,19 +6,24 @@
 #   tools/wide-pc.sh FRAMES [ppu_check options...]     # e.g. --level 0x105 --dump 900,1000
 #   tools/wide-pc.sh                                   # only build
 #   PLAY=1 tools/wide-pc.sh 2600 --level 0x105 --press right:2000-2600 --dump 1950,2599
+#   ... --wide-at 2300:0 (the setting off from frame 2300, as the menu's DISPLAY does;
+#   --wide 0 --wide-at 2300:1: on), --no-sprites (backgrounds only): tools/ppu-check/ppu_check.c
 #
 # Frames are written into .tools/wide/out/ (OUT_DIR=... for another directory, e.g. for
 # runs in parallel), as PNG and together on sheet.png if Pillow is installed, else PPM.
+# WIDE_ASSETS=FILE: another smw_assets.dat, e.g. a Lunar Magic hack's (converted with
+# tools/assets-compile/'s CLI, --lenient); the build has the 3DS's Lunar Magic flags.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${WIDE_DIR:-$ROOT/.tools/wide}"  # WIDE_DIR=...: another build and output directory (parallel work)
 RUN="${OUT_DIR:-$OUT/out}"
-ASSETS="$ROOT/dist/romfs/smw_assets.dat"
+ASSETS="${WIDE_ASSETS:-$ROOT/dist/romfs/smw_assets.dat}"
 "$ROOT/tools/make-data.sh" --if-missing  # the game data from the ROM
 mkdir -p "$OUT/obj" "$RUN"
 if [ "${NO_BUILD:-0}" != 1 ]; then
   CFLAGS=(-O2 -g -fno-strict-aliasing -w -DPPU_PIXEL_RGBA8 -DRTL_APU_QUEUE_LOCK
-          -DSMW_WIDESCREEN -DPPU_WIDE=144 ${WIDE_CFLAGS:-}
+          -DSMW_WIDESCREEN -DPPU_WIDE=144 -DSMW_FIX_UPSTREAM_BUGS -DSMW_LM_NEWER -DSMW_LM_OLD -DSMW_LM_HARDENING -DSMW_UBERASM
+          ${WIDE_CFLAGS:-}
           -I"$ROOT" -I"$ROOT/src" -I"$ROOT/src/platform/3ds" -I"$ROOT/src/platform/3ds/include")
   objs=()
   for f in "$ROOT"/src/*.c "$ROOT"/src/snes/*.c "$ROOT"/smb1/*.c "$ROOT"/smbll/*.c "$ROOT/tools/ppu-check/ppu_check.c"; do

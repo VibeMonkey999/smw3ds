@@ -1,7 +1,13 @@
 #include "consts.h"
 #include "funcs.h"
 #include "smw_rtl.h"
+#include "smw_randomizer.h"
+#include "smw_amk.h"
+#include "smw_uberasm.h"
+#include "smw_custom_sprites.h"
 #include "variables.h"
+#include "lm_old.h"  // LM_333, LM_TILEMAPS: Lunar Magic before 3.00 (SMW_LM_OLD)
+#include "lm_newer_ow.h"  // LmGamePatch: a hack's own code (SMW_LM_NEWER)
 
 // Window x of the things below, for WIDE_VIEW / WIDE_OAMX (smw_wide.h).
 #define EXT_WX(k) WIDE_WX(PAIR16(ext_spr_xpos_hi[k], ext_spr_xpos_lo[k]))
@@ -155,6 +161,9 @@ static const uint8 kBounceSpr01_TurnBlock_DATA_0290D6[4] = { 0x80, 0x80, 0x80, 0
 static const uint8 kBounceSpr01_TurnBlock_DATA_0290DA[4] = { 0x80, 0xe0, 0x20, 0x80,  };
 static const uint8 kBounceSpriteGFXRt_OAMIndex[4] = { 0x10, 0x14, 0x18, 0x1c,  };
 static const uint8 kBounceSpriteGFXRt_Tiles[7] = { 0x40, 0x6b, 0x2a, 0x42, 0xea, 0x8a, 0x40,  };
+#ifdef SMW_LM_NEWER  // a hack's own tiles (lm_newer_ow.c, chunk "GTAB")
+#define kBounceSpriteGFXRt_Tiles LmGameTableFast(kLmGameCode_Bounce, 0x0291F1, kBounceSpriteGFXRt_Tiles, 7)
+#endif
 static const uint8 kCheckPlayerAttackToNormalSpriteColl_DATA_029392[2] = { 0xf8, 0x8,  };
 static const uint8 kHandleCapeLevelColl_DATA_02953C[2] = { 0x8, 0x8,  };
 static const uint8 kHandleCapeLevelColl_DATA_02953E[2] = { 0x2, 0xe,  };
@@ -528,6 +537,12 @@ static const uint8 kClusterSpr01_1up_OAMIndex[8] = { 0x90, 0x94, 0x98, 0x9c, 0xa
 
 
 void DropReservedItem() {  // 028008
+#ifdef SMW_UBERASM
+  if (HACK_SITE(0x28008, &(HackRegs){ 0 })) {  // a hack's version of the routine (its own items)
+    SMW_CHEAT_ITEM_BOX_LOCK();
+    return;
+  }
+#endif
   uint8 v0 = player_current_item_box;
   if (player_current_item_box) {
     player_current_item_box = 0;
@@ -1067,7 +1082,7 @@ LABEL_7:
       SpawnBounceSprite_SpawnSpinningCoins();
       return;
     }
-    io_music_ch1 = 14;
+    AMK_STORE(0x28967, io_music_ch1, 14);
     ++spr45_directional_coins_no_respawn_flag;
     spr45_directional_coins_despawn_timer = 0;
   }
@@ -1110,7 +1125,11 @@ LABEL_7:
     if (yoshi_stray_yoshi_flag)
 LABEL_46:
       v9 = 1;
+#ifdef SMW_RANDOMIZER
+    spr_table151c[j] = g_rando ? Rando_RomByte(0x0288A1 + v9) : kSpawnBounceSprite_DATA_0288A1[v9];  // removeYoshi: 1-up
+#else
     spr_table151c[j] = kSpawnBounceSprite_DATA_0288A1[v9];
+#endif
     break;
   }
   default: spr_decrementing_table1540[j] = 62; break;
@@ -1207,6 +1226,14 @@ void ProcessMinorExtendedSprites() {  // 028b67
     uint8 v1 = mextspr_spriteid[i];
     if (v1) {
       sprites_currently_processed_misc_sprite = i;
+#ifdef SMW_UBERASM
+      // A hack's own numbers ($0C and up: Custom Powerups' ice shards) at its code there; the
+      // game has none (nothing runs).
+      if (v1 >= 12) {
+        HACK_SITE(0x28B6C, &(HackRegs){ .a = v1, .x = i });
+        continue;
+      }
+#endif
       ProcessMinorExtendedSprites_028B94(i, v1);
     }
   }
@@ -1849,7 +1876,7 @@ void HandleCapeLevelColl_029540(uint8 r15) {  // 029540
 LABEL_17:
         blocks_currently_processed_map16_tile_lo = g_ram[r5];
         uint8 v8 = g_ram[r5 + 0x10000];
-        if (LmHook_ModifyMap16IDForSpecialBlocks(v8)) {
+        if (CBLK_LOOKUP(kCblk_Cape, v8, r5, r3, r15)) {
           LOBYTE(misc_current_layer_being_processed) = r15;
           CheckIfBlockWasHit(blocks_currently_processed_map16_tile_lo, 0);
         }
@@ -2213,11 +2240,20 @@ void ProcessExtendedSprites_Return029B15(uint8 k) {  // 029b15
 void ProcessExtendedSprites_029B16(uint8 k) {  // 029b16
   uint8 v1 = ext_spr_spriteid[k];
   if (v1) {
+#ifdef SMW_UBERASM
+    if (g_csp_on && CSpr_Extended(k, v1))  // a custom extended sprite (smw_custom_sprites.c)
+      return;
+    // A hack's own number without Sprite Tool / PIXI (a patch's JML at $029B16: its own
+    // extended sprites, e.g. Custom Powerups' projectiles).
+    if (v1 >= 19 && HACK_SITE(0x29B16, &(HackRegs){ .a = v1, .x = k }))
+      return;
+#endif
     if (!flag_sprites_locked) {
       if (ext_spr_decrementing_table176f[k])
         --ext_spr_decrementing_table176f[k];
     }
-    kProcessExtendedSprites_ExtendedSpritePtrs[v1](k);
+    if (SMW_FUNC_PTR_OK(v1, 19))  // a hack's own extended sprite: nothing to run (smw_custom_sprites.c runs PIXI's)
+      kProcessExtendedSprites_ExtendedSpritePtrs[v1](k);
   }
 }
 
@@ -2337,6 +2373,7 @@ void ExtSpr0A_CloudCoin(uint8 k) {  // 029cb5
       UpdateExtendedSpritePosition_X(k);
     } else {
       ExtCollOut eco;
+      CBLK_SITE(0x029CE8);
       if (!ext_spr_table1765[k] && HandleExtendedSpriteLevelCollision(k, &eco) & 1) {
         ext_spr_yspeed[k] = -48;
         ++ext_spr_table1765[k];
@@ -2471,6 +2508,7 @@ void ExtSpr12_BreathBubble(uint8 k) {  // 029eee
   if (!flag_sprites_locked) {
     if ((++ext_spr_table1765[k] & 0x30) != 0)
       AddHiLo(&ext_spr_ypos_hi[k], &ext_spr_ypos_lo[k], -1);
+    CBLK_SITE(0x029F0E);
     if (!((counter_global_frames ^ k) & 1) &&
         ((t = HandleExtendedSpriteLevelCollision(k, &eco)) & 1 || !flag_underwater_level && eco.r12 >= 6 && (!(t & 2) || eco.r13 >= 6))) {
       goto LABEL_11;
@@ -2519,11 +2557,26 @@ void ExtSpr05_MarioFireball(uint8 k) {  // 029faf
     EraseExtSprite(k);
     return;
   }
+#ifdef SMW_UBERASM
+  uint32 back = HACK_SITE(0x29FC2, &(HackRegs){ .x = k });  // a hack's code at INC $1765,x : JSR $A0AC
+  if (back == 0x29F98)
+    return;
+  if (!back)
+#endif
+  {
   ++ext_spr_table1765[k];
   CheckPlayerFireballToNormalSpriteCollision(k);
+  }
+#ifdef SMW_RANDOMIZER
+  if (g_rando_pw.hammer) {  // addHammerSuit ($02:9FC8)
+    Rando_HammerMove(k);
+    return;
+  }
+#endif
   if (sign8(ext_spr_yspeed[k] - 48))
     ext_spr_yspeed[k] += 4;
   ExtCollOut eco;
+  CBLK_SITE(0x029FD8);
   if (HandleExtendedSpriteLevelCollision(k, &eco) & 1) {
     if (++ext_spr_sub_xpos[k] >= 2) {
       ExtSpr05_MarioFireball_02A02C(k);
@@ -2547,6 +2600,11 @@ void ExtSpr05_MarioFireball(uint8 k) {  // 029faf
 
 void ExtSpr05_MarioFireball_02A02C(uint8 k) {  // 02a02c
   if (spr_spriteid[7] == 0xA9 || (misc_nmito_use_flag & 0x80) == 0 || (misc_nmito_use_flag & 0x40) == 0)
+#ifdef SMW_RANDOMIZER
+    if (g_rando_pw.hammer)  // addHammerSuit: JSR $9FDA
+      Rando_HammerDraw(k, kExtSpr05_MarioFireball_DATA_029FA2[k + 1]);
+    else
+#endif
     GenericExtendedSpriteGFXRt_FireballEntry(k, kExtSpr05_MarioFireball_DATA_029FA2[k + 1]);
   else
     ExtSpr05_MarioFireball_02A04F(k);
@@ -2571,12 +2629,20 @@ void ExtSpr05_MarioFireball_02A04F(uint8 k) {  // 02a04f
     oam[64].ypos = ext_spr_ypos_lo[k] - mirror_current_layer1_ypos;
     uint8 r1 = ext_spr_table1779[k];
     uint8 v3 = (ext_spr_table1765[k] >> 2) & 3;
+#ifdef SMW_RANDOMIZER
+    oam[64].charnum = g_rando_pw.hammer ? g_rando_pw.hammer_tile : kGenericExtendedSpriteGFXRt_FireballTiles[v3];
+#else
     oam[64].charnum = kGenericExtendedSpriteGFXRt_FireballTiles[v3];
+#endif
     int8 v4 = sprites_tile_priority | r0 ^ kGenericExtendedSpriteGFXRt_DATA_02A15F[v3];
     oam[64].flags = v4;
     if (r1)
       oam[64].flags = v4 & 0xCF | 0x10;
+#ifdef SMW_RANDOMIZER
+    sprites_oamtile_size_buffer[(v1 >> 2) + 64] = g_rando_pw.hammer ? g_rando_pw.hammer_size : 0;
+#else
     sprites_oamtile_size_buffer[(v1 >> 2) + 64] = 0;
+#endif
   }
 }
 
@@ -2591,7 +2657,11 @@ void CheckPlayerFireballToNormalSpriteCollision(uint8 k) {  // 02a0ac
         StandardSpriteToSpriteCollisionChecks_GetSpriteClippingA(i, &ci);
         CheckPlayerFireballToNormalSpriteColl_GetPlayerFireballClipping(v1, &ci);
         if (StandardSpriteToSpriteCollisionChecks_CheckContact(&ci)) {
+#ifdef SMW_RANDOMIZER
+          if (ext_spr_spriteid[v1] != 17 && !g_rando_pw.hammer)  // $02:A0E6 BRA: the hammer goes on
+#else
           if (ext_spr_spriteid[v1] != 17)
+#endif
             ExtSpr05_MarioFireball_02A045(v1);
           if ((spr_property_bits166e[i] & 0x10) == 0) {
             if ((spr_property_bits190f[i] & 8) != 0) {
@@ -2853,10 +2923,21 @@ void CheckMarioToExtendedSpriteColl_02A469(uint8 k) {  // 02a469
       ext_spr_ypos_hi[k] -= v2 < 4;
     }
     CheckMarioToExtendedSpriteColl_02A4DE(k);
-  } else if (player_riding_yoshi_flag) {
-    CheckMarioToExtendedSpriteColl_LoseYoshi();
   } else {
-    DamagePlayer_Hurt();
+#ifdef SMW_UBERASM
+    uint32 back = HACK_SITE(0x2A46E, &(HackRegs){ .x = k });  // a hack's code at LDA $187A : BEQ (shell immunity)
+    if (back) {  // ($02A4B2: nothing)
+      if (back == 0x2A473)
+        CheckMarioToExtendedSpriteColl_LoseYoshi();
+      else if (back == 0x2A4AE)
+        DamagePlayer_Hurt();
+      return;
+    }
+#endif
+    if (player_riding_yoshi_flag)
+      CheckMarioToExtendedSpriteColl_LoseYoshi();
+    else
+      DamagePlayer_Hurt();
   }
 }
 
@@ -2958,7 +3039,7 @@ uint8 HandleExtendedSpriteLevelColl_02A611(uint8 k, uint8 r15, ExtCollOut *out) 
       t &= 0xfff0;
       r0 = t;
       r2 = t >> 8;
-      if (g_lunar_magic) {
+      if (LM_333) {
         if (t >= lm_level_height)
           return 0;
       } else {
@@ -2977,7 +3058,7 @@ uint8 HandleExtendedSpriteLevelColl_02A611(uint8 k, uint8 r15, ExtCollOut *out) 
     }
     k = spr_current_slotid;
     blocks_currently_processed_map16_tile_lo = g_ram[r5];
-    if (!LmHook_ModifyMap16IDForSpecialBlocks(g_ram[r5 + 0x10000]))
+    if (!CBLK_LOOKUP(kCblk_ExtSprite, g_ram[r5 + 0x10000], r5, k, r15))
       return 0;
     if (blocks_currently_processed_map16_tile_lo < 0x11)
       return (blocks_ypos & 0xF) < 6;
@@ -3008,7 +3089,12 @@ void LoadSublevel_02A751() {  // 02a751
   if ((misc_nmito_use_flag & 0x80) == 0)
     ProcessNormalSprites();
   if (yoshi_carry_over_levels_flag) {
+#ifdef SMW_UBERASM
+    uint32 back = Uber_Site(0x2A768, 0);  // a hack's code at $02A768 (the Retry System: no Yoshi into a restart)
+    if (back ? back == 0x2A76D : !flag_prevent_yoshi_carry_over)
+#else
     if (!flag_prevent_yoshi_carry_over)
+#endif
       SpawnMountedYoshiOnLevelLoad();
   }
 }
@@ -3040,7 +3126,7 @@ void ParseLevelSpriteList_Entry2() {  // 02a802
   }
 #endif
 
-  if (g_lunar_magic) {
+  if (LM_333) {
     LmHook_BE8A(r0 | r1 << 8);
   } else {
     if ((int8)r1 >= 0) {
@@ -3061,9 +3147,38 @@ void ParseLevelSpriteList_Entry2() {  // 02a802
 
 bool LoadOneSprite(const uint8 *p, uint8 k, PointU16 pt) {
   ++sprites_load_status[k];
+#ifdef SMW_UBERASM
+  // Sprite Tool / PIXI: the hack's loader hook; with the custom bit its code decides (custom
+  // shooters and generators load there; smw_custom_sprites.c). 0: done, > 0 the status of a
+  // normal sprite to load, -1 the C game's way.
+  int cs_status = -1;
+  if (g_csp_on && (cs_status = CSpr_LoadSpecial(p, k, pt.x)) == 0)
+    return false;
+#define CS_NOT_RUN (cs_status < 0)
+#else
+#define CS_NOT_RUN 1
+#endif
+#ifdef SMW_LM_NEWER
+  // A Sprite Tool / PIXI custom shooter ($C0-$CF) or generator ($D0-$DF) (extra bit 2; chunk
+  // "GPAT", lm_newer_ow.c): its code is the hack's, so it's left out (stays "loaded" for this
+  // level) instead of starting the game's generator or shooter of that number, which fills
+  // the level with its sprites (dolphins, bullets...) in graphics the level doesn't have.
+  // (A custom normal sprite below $C0 still loads as the game's sprite of that number, with
+  // the extra bits in its position's high byte, so mostly off screen: some hacks' intros end
+  // through it, e.g. a message sprite 0x19.)
+  if (CS_NOT_RUN && (p[0] & 8) && p[2] >= 0xC0 && p[2] < 0xE0 && (LmGamePatch(NULL) & kLmGamePatch_CustomSprites))
+    return false;
+#endif
+#undef CS_NOT_RUN
   uint8 v8 = p[2];
   uint8 v9;
   uint8 r5 = v8;
+#ifdef SMW_UBERASM
+  if (cs_status > 0) {
+    v9 = cs_status;
+    goto load_normal;
+  }
+#endif
   if (v8 >= 0xE7) {
     if (!*(uint16 *)l1_l2_scroll_spr_spriteid) {
       l1_l2_scroll_spr_spriteid[0] = r5 + 25;
@@ -3098,21 +3213,31 @@ bool LoadOneSprite(const uint8 *p, uint8 k, PointU16 pt) {
     }
     v9 = 9;
   }
+#ifdef SMW_UBERASM
+load_normal:;
+#endif
   uint8 r4 = v9;
   uint8 v10 = kParseLevelSpriteList_SpriteSlotMax[sprites_sprite_memory_setting];
   uint8 r6 = kParseLevelSpriteList_SpriteSlotStart[sprites_sprite_memory_setting];
-  if (r5 == kParseLevelSpriteList_ReservedSprite1[sprites_sprite_memory_setting]) {
+  // Sprite memory setting 0x12 (Lunar Magic's, e.g. kaizo1): these two tables have 18 entries in
+  // the ROM, the next ROM byte is read (SMW_ROM_TABLE).
+  if (r5 == SMW_ROM_TABLE(kParseLevelSpriteList_ReservedSprite1, 18, sprites_sprite_memory_setting, 0x02A7D2)) {
     v10 = kParseLevelSpriteList_SpriteSlotMax1[sprites_sprite_memory_setting];
     r6 = kParseLevelSpriteList_SpriteSlotStart1[sprites_sprite_memory_setting];
   }
-  if (r5 == kParseLevelSpriteList_ReservedSprite2[sprites_sprite_memory_setting] && (r5 != 100 || (pt.x & 0x10) != 0)) {
+  if (r5 == SMW_ROM_TABLE(kParseLevelSpriteList_ReservedSprite2, 18, sprites_sprite_memory_setting, 0x02A7E4) && (r5 != 100 || (pt.x & 0x10) != 0)) {
     v10 = kParseLevelSpriteList_SpriteSlotMax2[sprites_sprite_memory_setting];
     r6 = -1;
   }
   uint8 r15 = v10;
   while (spr_current_status[v10]) {
     if (--v10 == r6) {
+#ifdef SMW_RANDOMIZER
+      // (JSR $B5EC: a key also takes a slot like the goal tape)
+      if (r5 != 123 && !(g_rando && g_rando_boss.keys && r5 == 0x80)) {
+#else
       if (r5 != 123) {
+#endif
       LABEL_38:
 #ifdef SMW_WIDESCREEN
         if ((v10 = SmwWide_NoSlot(k, p, r6, r15)) != 0xFF)
@@ -3132,7 +3257,7 @@ bool LoadOneSprite(const uint8 *p, uint8 k, PointU16 pt) {
   if (misc_level_layout_flags & 1) {
     SetSprXYPos(v10, *p & 0xF0 | (*p & 0xD) << 8, pt.x);
   } else {
-    if (g_lunar_magic)
+    if (LM_333)
       SetSprXYPos(v10, pt.x, pt.y + (*p & 0xF0 | (*p & 0x1) << 8));
     else
       SetSprXYPos(v10, pt.x, *p & 0xF0 | (*p & 0xD) << 8);
@@ -3144,7 +3269,7 @@ bool LoadOneSprite(const uint8 *p, uint8 k, PointU16 pt) {
   uint8 v15 = p[2];
   if (r4 >= 9)
     v15 += 42;
-  if (SMW_SPECIAL_WORLD_LOOK()) {
+  if (SMW_SPECIAL_WORLD_LOOK(0x02A985)) {
     if (v15 == 4)
       v15 = 7;
     if (v15 == 5)
@@ -3152,7 +3277,14 @@ bool LoadOneSprite(const uint8 *p, uint8 k, PointU16 pt) {
   }
   spr_spriteid[v10] = v15;
   spr_load_status_table_index[v10] = k;
-  if (!timer_silver_pswitch || (kInitializeNormalSpriteRAMTables_Sprite190FVals[spr_spriteid[v10]] & 0x40) != 0) {
+#ifdef SMW_UBERASM
+  // The hack's loader hook (extra bits, custom number, extra bytes), silver coin test and
+  // InitSpriteTables call (smw_custom_sprites.c); Lunar Magic 3's Y position kept.
+  if (g_csp_on && CSpr_LoadEntry(p, v10, k, pt.x, r4, misc_level_layout_flags & 1,
+                                 LM_333 && !(misc_level_layout_flags & 1))) {
+  } else
+#endif
+  if (!timer_silver_pswitch || (LM_SPRITE_TWEAKER(5, kInitializeNormalSpriteRAMTables_Sprite190FVals, spr_spriteid[v10]) & 0x40) != 0) {
     InitializeNormalSpriteRAMTables(v10);
   } else {
     spr_spriteid[v10] = 33;
@@ -3162,7 +3294,7 @@ bool LoadOneSprite(const uint8 *p, uint8 k, PointU16 pt) {
   }
   spr_xoffscreen_flag[v10] = 1;
   spr_decrementing_table1fe2[v10] = 4;
-  if (g_lunar_magic && r5 == 0x7b) {
+  if (LM_333 && r5 == 0x7b) {
     spr_table187b[v10] = lm_var_0054 & 0xd;
   }
   return false;
@@ -3284,6 +3416,9 @@ void Spr0E1_LoadBooCeiling(uint8 k, uint8 a, PointU16 pt, uint8 r2, const uint8 
         SetHiLo(&cluster_spr_xpos_hi[ii], &cluster_spr_xpos_lo[ii], mirror_current_layer1_xpos + WIDE_RAND_X(r));
         cluster_spr_table0f4a[ii] = cluster_spr_xpos_lo[ii];
         uint8 v6 = (misc_random_byte2 & 0x3F) + 8;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+        v6 += (mirror_current_layer1_xpos + r) >> 16;  // $02:AAFB: ADC adds the X sum's carry out of $1B (issue 20261208-105726)
+#endif
         SetHiLo(&cluster_spr_ypos_hi[ii], &cluster_spr_ypos_lo[ii], mirror_current_layer1_ypos + v6);
       }
       ++cluster_spr04_boo_ring_index;
@@ -3323,8 +3458,13 @@ void SprXXX_LoadShooter(uint8 k, uint8 a, PointU16 pt, const uint8 *edata) {  //
 }
 
 void InitializeAllSpritesOnLevelLoad() {  // 02abf2
+#ifdef SMW_UBERASM
+  // ($1938-$1977, or what the 255-sprites patch clears instead: its table, smw_uberasm.c)
+  memset(g_ram + g_spr_load_clear_at, 0, g_spr_load_clear_n);
+#else
   for (int8 i = 63; i >= 0; --i)
     sprites_load_status[(uint8)i] = 0;
+#endif
   uint8 r0 = -1;
   for (uint8 j = 11; (j & 0x80) == 0; --j) {
     spr_load_status_table_index[j] = -1;
@@ -3354,7 +3494,7 @@ void LoadSpritesOnLevelLoad() {  // 02ac5c
   if (misc_level_layout_flags & 1) {
     uint8 v5 = camera_layer1_scrolling_direction;
     camera_layer1_scrolling_direction = 1;
-    if (g_lunar_magic)
+    if (LM_333)
       LmHook_LoadSpritesOnLevelLoad();
     uint16 old_y = mirror_current_layer1_ypos;
     mirror_current_layer1_ypos -= 96;
@@ -3369,7 +3509,7 @@ void LoadSpritesOnLevelLoad() {  // 02ac5c
   } else {
     uint8 v6 = camera_layer1_scrolling_direction;
     camera_layer1_scrolling_direction = 1;
-    if (g_lunar_magic)
+    if (LM_333)
       LmHook_LoadSpritesOnLevelLoad();
     uint16 old_x = mirror_current_layer1_xpos;
     mirror_current_layer1_xpos -= 96 + WIDE_SPAWN_L;
@@ -3398,7 +3538,11 @@ void GivePoints_02ACEF(uint8 k, uint8 a) {  // 02acef
   uint16 ypos = GetSprYPos(k) - 8;
   SetHiLo(&score_spr_ypos_hi[v2], &score_spr_ypos_lo[v2], ypos);
   if ((uint8)(ypos - mirror_current_layer1_ypos) >= 0xF0)
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    SetHiLo(&score_spr_ypos_hi[v2], &score_spr_ypos_lo[v2], PAIR16(score_spr_ypos_hi[v2], score_spr_ypos_lo[v2]) + 17);  // $02:AD15: reached by BCS, ADC #$10 adds 1 (issue 20261208-105726)
+#else
     SetHiLo(&score_spr_ypos_hi[v2], &score_spr_ypos_lo[v2], PAIR16(score_spr_ypos_hi[v2], score_spr_ypos_lo[v2]) + 16);
+#endif
   SetHiLo(&score_spr_xpos_hi[v2], &score_spr_xpos_lo[v2], GetSprXPos(k));
   score_spr_yspeed[v2] = 48;
 }
@@ -3569,8 +3713,12 @@ void Spr0DE_Load5Eeries(uint8 k, PointU16 pt, uint8 r2, const uint8 *edata) {  /
 }
 
 void ProcessGeneratorSprite() {  // 02affe
+#ifdef SMW_UBERASM
+  if (g_csp_on && CSpr_Generator())  // a custom generator (smw_custom_sprites.c)
+    return;
+#endif
   if (gen_spr_spriteid) {
-    if (!flag_sprites_locked)
+    if (!flag_sprites_locked && SMW_FUNC_PTR_OK((uint8)(gen_spr_spriteid - 1), 15))  // a hack's custom generator: nothing
       kUnk_2b00c[(uint8)(gen_spr_spriteid - 1)]();
   }
 }
@@ -3593,7 +3741,11 @@ void GenSpr0E_GenerateFire() {  // 02b036
       spr_spriteid[j] = -77;
       InitializeNormalSpriteRAMTables(j);
       uint8 r = GetRand();
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      SetSprYPos(j, (mirror_current_layer1_ypos + (r & 0x7F) + 32 + g_rand_carry) & ~0xf);  // $02:B05B: ADC adds GetRand's exit carry (issue 20261208-105726)
+#else
       SetSprYPos(j, (mirror_current_layer1_ypos + (r & 0x7F) + 32) & ~0xf);
+#endif
       SetSprXPos(j, mirror_current_layer1_xpos + WIDE_SPAWN_X(255));
       ++spr_table157c[j];
     }
@@ -3609,7 +3761,11 @@ void GenSpr0B_GenerateBullet() {  // 02b07c
       spr_spriteid[j] = 28;
       InitializeNormalSpriteRAMTables(j);
       uint8 r = GetRand();
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      SetSprYPos(j, (mirror_current_layer1_ypos + (r & 0x7F) + 32 + g_rand_carry) & ~0xf);  // $02:B0A2: ADC adds GetRand's exit carry (issue 20261208-105726)
+#else
       SetSprYPos(j, (mirror_current_layer1_ypos + (r & 0x7F) + 32) & ~0xf);
+#endif
       SetSprXPos(j, mirror_current_layer1_xpos + WIDE_SPAWN_X(PAIR16(kGenSpr09_GenerateSuperKoopa_InitialXHi[r & 1], kGenSpr09_GenerateSuperKoopa_InitialXLo[r & 1])));
       spr_table00c2[j] = r & 1;
     }
@@ -3621,7 +3777,7 @@ void GenSpr0D_GenerateDiagnalBullets() {  // 02b0cd
     uint8 v0 = sprites_special_bullet_generator_timer++;
     if (v0 == 0xA0) {
       sprites_special_bullet_generator_timer = 0;
-      io_sound_ch3 = 9;
+      AMK_SFX(0x2B0DF, io_sound_ch3, 9);
       int8 v1 = kGenSpr0C_GenerateSurroundingBullets_DATA_02B0CB[gen_spr_spriteid - 12];
       uint8 r13 = kGenSpr0C_GenerateSurroundingBullets_DATA_02B0C9[gen_spr_spriteid - 12];
       do {
@@ -3676,6 +3832,9 @@ void GenSpr09_GenerateSuperKoopa() {  // 02b1bc
       InitializeNormalSpriteRAMTables(j);
       uint8 r = GetRand();
       uint8 v1 = (r & 0x3F) + 32;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      v1 += g_rand_carry;  // $02:B1DD: ADC adds GetRand's exit carry (issue 20261208-105726)
+#endif
       SetSprYPos(j, mirror_current_layer1_ypos + v1);
       spr_yspeed[j] = 40;
       SetSprXPos(j, mirror_current_layer1_xpos + WIDE_SPAWN_X(PAIR16(kGenSpr09_GenerateSuperKoopa_InitialXHi[r & 1], kGenSpr09_GenerateSuperKoopa_InitialXLo[r & 1])));
@@ -3693,6 +3852,9 @@ void GenSpr0A_GenerateBubbles() {  // 02b207
       InitializeNormalSpriteRAMTables(j);
       uint8 r = GetRand();
       uint8 v1 = (r & 0x3F) + 32;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      v1 += g_rand_carry;  // $02:B228: ADC adds GetRand's exit carry (issue 20261208-105726)
+#endif
       SetSprYPos(j, mirror_current_layer1_ypos + v1);
       SetSprXPos(j, mirror_current_layer1_xpos + WIDE_SPAWN_X(PAIR16(kGenSpr09_GenerateSuperKoopa_InitialXHi[r & 1], kGenSpr09_GenerateSuperKoopa_InitialXLo[r & 1])));
       spr_table157c[j] = r & 1;
@@ -3713,7 +3875,12 @@ void GenSprXX_GenerateDolphins() {  // 02b26c
     spr_current_status[j] = 8;
     spr_spriteid[j] = 65;
     InitializeNormalSpriteRAMTables(j);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    uint8 r = GetRand();
+    uint8 v1 = (r & 0x7F) + 64 + g_rand_carry;  // $02:B29B: ADC adds GetRand's exit carry (issue 20261208-105726)
+#else
     uint8 v1 = (GetRand() & 0x7F) + 64;
+#endif
     SetSprYPos(j, mirror_current_layer1_ypos + v1);
     spr_yspeed[j] = kGenSprXX_GenerateDolphins_InitialYSpeed[GetRand() & 3];
     SetSprXPos(j, mirror_current_layer1_xpos + WIDE_SPAWN_X(PAIR16(kGenSprXX_GenerateDolphins_InitialXHi[v5 - 5], kGenSprXX_GenerateDolphins_InitialXLo[v5 - 5])));
@@ -3729,7 +3896,12 @@ void GenSpr01_GenerateEerie() {  // 02b2d6
       spr_current_status[j] = 8;
       spr_spriteid[j] = 56;
       InitializeNormalSpriteRAMTables(j);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      uint8 r = GetRand();
+      uint8 v1 = (r & 0x7F) + 64 + g_rand_carry;  // $02:B2F6: ADC adds GetRand's exit carry (issue 20261208-105726)
+#else
       uint8 v1 = (GetRand() & 0x7F) + 64;
+#endif
       SetSprYPos(j, mirror_current_layer1_ypos + v1);
       uint8 v6 = misc_random_byte2 & 1;
       SetSprXPos(j, mirror_current_layer1_xpos + WIDE_SPAWN_X(PAIR16(kGenSpr01_GenerateEerie_InitialXHi[v6], kGenSpr01_GenerateEerie_InitialXLo[v6])));
@@ -3750,7 +3922,11 @@ void GenSpr02_GenParachuteEnemy() {  // 02b329
       spr_spriteid[j] = kGenSprXX_GenerateParachuteEnemies_SpriteToSpawn[v3 - 2];
       InitializeNormalSpriteRAMTables(j);
       SetSprYPos(j, mirror_current_layer1_ypos - 32);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      SetSprXPos(j, mirror_current_layer1_xpos + WIDE_RAND_X(misc_random_byte1) + 48 + (misc_random_byte1 >= 0xD0));  // $02:B368: ADC $1A adds ADC #$30's carry (issue 20261208-105726)
+#else
       SetSprXPos(j, mirror_current_layer1_xpos + WIDE_RAND_X(misc_random_byte1) + 48);
+#endif
       uint8 t = spr_xpos_lo[j];
       spr_table1570[j] = t & 0xe;
       spr_xspeed[j] = kGenSprXX_GenerateParachuteEnemies_InitialXSpeed[(t >> 1) & 3];
@@ -3764,6 +3940,10 @@ void ProcessShooterSprites() {  // 02b387
       spr_current_slotid = i;
       uint8 v1 = shooter_spr_spriteid[i];
       if (v1) {
+#ifdef SMW_UBERASM
+        if (g_csp_on && CSpr_Shooter(i))  // a custom shooter (smw_custom_sprites.c)
+          continue;
+#endif
         if (shooter_spr_shoot_timer[i]) {
           uint8 a = shooter_spr_spriteid[i];
           if (counter_global_frames & 1)
@@ -4168,7 +4348,7 @@ void CheckBerryTileCollisionWithYoshiTongue(CollInfo *ci) {  // 02b9fa
   uint8 r15 = 0;
   uint8 r4 = ci->r1 & 0xF0;
   uint16 r9r1 = PAIR16(ci->r9, ci->r1);
-  if (r9r1 < (g_lunar_magic ? lm_level_height : 0x200)) {
+  if (r9r1 < (LM_333 ? lm_level_height : 0x200)) {
     uint8 r13 = ci->r9;
     HIBYTE(yoshi_ypos) = ci->r9;
     if (ci->r8 < misc_screens_in_lvl) {
@@ -4556,10 +4736,18 @@ LABEL_13:
         }
         SpawnMusicNoteOrZ_Z(k);
         if (!flag_wake_up_rip_van_fish) {
+#ifdef SMW_FIX_UPSTREAM_BUGS
+          // $02:C061/$02:C06C: ADC adds SubHorizPos/SubVertPos's exit carry, player >= sprite (issue 20261208-105726)
+          if ((uint8)(player_xpos - GetSprXPos(k) + 48 + (player_xpos >= GetSprXPos(k))) >= 0x60)
+            break;
+          if ((uint8)(player_ypos - GetSprYPos(k) + 48 + (player_ypos >= GetSprYPos(k))) >= 0x60)
+            break;
+#else
           if ((uint8)(player_xpos - GetSprXPos(k) + 48) >= 0x60)
             break;
           if ((uint8)(player_ypos - GetSprYPos(k) + 48) >= 0x60)
             break;
+#endif
         }
         ++spr_table00c2[k];
         spr_table151c[k] = -1;
@@ -4706,7 +4894,7 @@ LABEL_25:
           if (v3 >= 0 && spr_table00c2[k] == 7)
             v3 += 3;
           spr_yspeed[k] = v3;
-          kSpr091_CharginChuck_ChuckPtrs[spr_table00c2[k]](k);
+          if (SMW_FUNC_PTR_OK(spr_table00c2[k], 13)) kSpr091_CharginChuck_ChuckPtrs[spr_table00c2[k]](k);
           return;
         }
 LABEL_23:
@@ -5329,7 +5517,7 @@ void SprXXX_WallSpringboard(uint8 k) {  // 02cdcb
         io_sound_ch3 = 8;
       }
     }
-    kUnk_2cdf8[spr_table1528[k]](k);
+    if (SMW_FUNC_PTR_OK(spr_table1528[k], 3)) kUnk_2cdf8[spr_table1528[k]](k);
   }
 }
 
@@ -5469,7 +5657,7 @@ void SubOffscreen_Bank02_02D027(uint8 k, uint8 r3) {  // 02d027
     }
     if (r3 != 4) {
       uint16 y = GetSprYPos(k);
-      bool want_erase = g_lunar_magic ? LmHook_WantEraseSprite(k, y) : !sign8(((y + 80) >> 8) - 2);
+      bool want_erase = LM_333 ? LmHook_WantEraseSprite(k, y) : !sign8(((y + 80) >> 8) - 2);
       if (want_erase) {
 LABEL_10:
         SubOffscreen_Bank02_EraseSprite(k);
@@ -5523,7 +5711,7 @@ void Spr035_Yoshi_02D0E6(uint8 k) {  // 02d0e6
   LOBYTE(yoshi_ypos) = t;
   t &= 0xfff0;
   uint8 r0 = t;
-  if (t < (g_lunar_magic ? lm_level_height : 0x200)) {
+  if (t < (LM_333 ? lm_level_height : 0x200)) {
     uint8 r2 = t >> 8;
     HIBYTE(yoshi_ypos) = t >> 8;
     uint8 v2 = spr_table157c[k];
@@ -5622,6 +5810,10 @@ uint8 UpdateNormalSpritePosition_Y(uint8 k) {  // 02d294
   return disp;
 }
 
+#ifdef SMW_FIX_UPSTREAM_BUGS
+static uint8 g_aim_carry_bank02;  // AimTowardsPlayer_Bank23's exit carry ($02:FC34 adds it)
+#endif
+
 PointU8 AimTowardsPlayer_Bank23(uint8 k, uint8 a) {  // 02d2fb
   uint8 r1 = a;
   uint8 r2 = CheckPlayerPositionRelativeToSprite_Bank23_Y(k);
@@ -5646,6 +5838,9 @@ PointU8 AimTowardsPlayer_Bank23(uint8 k, uint8 a) {  // 02d2fb
   uint8 v6 = r1;
   do {
     uint8 v7 = r12 + r11;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+    g_aim_carry_bank02 = v7 >= r13;  // the CMP $0D's
+#endif
     if ((uint8)(r12 + r11) >= r13) {
       v7 -= ((uint8)(r12 + r11) < r13) + r13;
       ++r0;
@@ -5662,6 +5857,10 @@ PointU8 AimTowardsPlayer_Bank23(uint8 k, uint8 a) {  // 02d2fb
     r0 = -r0;
   if (r3)
     r1 = -r1;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+  if (r2 | r3)  // the last EOR #$FF : CLC : ADC #$01's carry: set for a 0
+    g_aim_carry_bank02 = (r3 ? r1 : r0) == 0;
+#endif
   return (PointU8) {.x = r1, .y = r0 };
 }
 
@@ -5807,7 +6006,11 @@ void Spr09E_BallNChain_Sub(uint8 k) {  // 02d62a
 
   SubOffscreen_Bank02_Entry4(k);
   if (!flag_sprites_locked) {
+#ifdef SMW_RANDOMIZER
+    int8 v1 = g_rando_chain_speed[(spr_xpos_lo[k] & 0x10) != 0];
+#else
     int8 v1 = ((spr_xpos_lo[k] & 0x10) == 0) ? -2 : 2;
+#endif
     SetHiLo(&spr_table151c[k], &spr_table1602[k], PAIR16(spr_table151c[k], spr_table1602[k]) + (int8)v1 & 0x1ff);
   }
   uint16 r0w = spr_table151c[k] << 8 | spr_table1602[k];
@@ -5951,11 +6154,21 @@ void Spr09D_BubbleWithSprite(uint8 k) {  // 02d8bb
   uint8 v1 = spr_oamindex[k];
   uint8 v2 = spr_table00c2[k];
   OamEnt *oam = get_OamEnt(oam_buf, v1);
+#ifdef SMW_RANDOMIZER
+  if (g_rando && g_rando_boss.keys) {  // (5 entries, [4] = key)
+    const RandoBosses *b = &g_rando_boss;
+    oam[64].flags = sprites_tile_priority | b->bubble_prop[v2 % 5];
+    oam[64].charnum = b->bubble_tile[__CFSHL__(4 * counter_local_frames, 1)][v2 % 5];
+  } else {
+#endif
   oam[64].flags = sprites_tile_priority | kSpr09D_BubbleWithSprite_BubbleSprGfxProp1[v2];
   uint8 v4 = kSpr09D_BubbleWithSprite_BubbleSprTiles1[v2];
   if (__CFSHL__(4 * counter_local_frames, 1))
     v4 = kSpr09D_BubbleWithSprite_BubbleSprTiles2[v2];
   oam[64].charnum = v4;
+#ifdef SMW_RANDOMIZER
+  }
+#endif
   uint8 v5 = k;
   if (spr_table1534[k] >= 0x60 || (spr_table1534[k] & 2) != 0)
     Spr09D_BubbleWithSprite_Draw(k);
@@ -5994,9 +6207,19 @@ LABEL_20:
     }
     goto LABEL_20;
   }
+#ifdef SMW_RANDOMIZER
+  uint8 v8 = (g_rando && g_rando_boss.keys) ? g_rando_boss.bubble_spr[spr_table00c2[k] % 5] :
+             kSpr09D_BubbleWithSprite_BubbleSprites[spr_table00c2[k]];
+#else
   uint8 v8 = kSpr09D_BubbleWithSprite_BubbleSprites[spr_table00c2[k]];
+#endif
   spr_spriteid[k] = v8;
   uint8 kb = v8;
+#ifdef SMW_RANDOMIZER
+  if (g_rando && g_rando_boss.keys)
+    Rando_KeySpriteInit(v5, v8);  // (JSL $02CC33: a key comes out carryable)
+  else
+#endif
   InitializeNormalSpriteRAMTables(v5);
   uint8 v9 = 32;
   if (kb == 116)
@@ -6063,7 +6286,11 @@ void Spr09B_HammerBro(uint8 k) {  // 02da5a
         if ((--j & 0x80) != 0)
           return;
       }
+#ifdef SMW_RANDOMIZER
+      ext_spr_spriteid[j] = g_rando_hammer_item;
+#else
       ext_spr_spriteid[j] = 4;
+#endif
       SetHiLo(&ext_spr_xpos_hi[j], &ext_spr_xpos_lo[j], GetSprXPos(k));
       SetHiLo(&ext_spr_ypos_hi[j], &ext_spr_ypos_lo[j], GetSprYPos(k));
       ext_spr_yspeed[j] = -48;
@@ -6106,6 +6333,9 @@ void Spr09C_HammerBroPlatform(uint8 k) {  // 02db5c
   }
   spr_table1594[k] = j;
   SetSprXYPos(j, GetSprXPos(k), GetSprYPos(k) - 16);
+#ifdef SMW_UBERASM
+  spr_oamindex[j] = UBER_OAM_FIXED(0x2DB82, k, spr_oamindex[j]);  // a hack's sprite tile patch: after the platform's
+#endif
   Spr09B_HammerBro_Draw(j);
 LABEL_7:
   if (!flag_sprites_locked) {
@@ -6585,7 +6815,7 @@ LABEL_20:
 void Spr045_DirectionalCoins_02E271(uint8 k) {  // 02e271
   spr45_directional_coins_despawn_timer = 0;
   spr_current_status[k] = 0;
-  if (!__PAIR16__(timer_silver_pswitch, timer_blue_pswitch) && (misc_music_register_backup & 0x80) == 0)
+  if (!__PAIR16__(timer_silver_pswitch, timer_blue_pswitch) && (!AMK_KEEP(0x2E282, 0x30) || (misc_music_register_backup & 0x80) == 0))
     io_music_ch1 = misc_music_register_backup;
 }
 
@@ -6658,6 +6888,11 @@ void Spr04C_ExplodingBlock(uint8 k) {  // 02e41f
 
 void ShatterExplodingBlock(uint8 k) {  // 02e463
   spr_spriteid[k] = spr_table00c2[k];
+#ifdef SMW_RANDOMIZER
+  if (g_rando && g_rando_boss.keys)
+    Rando_KeySpriteInit(k, spr_spriteid[k]);  // (JSL $02CC33)
+  else
+#endif
   InitializeNormalSpriteRAMTables(k);
   spr_yspeed[k] = -48;
   spr_table157c[k] = CheckPlayerPositionRelativeToSprite_Bank23_X(k);
@@ -6805,19 +7040,34 @@ void Spr01E_Lakitu_LakituFishingLineDraw(uint8 k) {  // 02e67a
   misc_scratch7e18b6 = v4;
   oam[65].ypos = v4 + 64;
   oam[64].charnum = -86;
+#ifdef SMW_RANDOMIZER
+  oam[65].charnum = g_rando_bait_tile;
+  oam[64].flags = 53;
+  oam[65].flags = g_rando_bait_prop;
+#else
   oam[65].charnum = 36;
   oam[64].flags = 53;
   oam[65].flags = 58;
+#endif
   Spr070_Pokey_Bank02SpriteEntry(k, 2, 1);
   if (!spr_xoffscreen_flag[k] && WIDE_IN_WINDOW(GetSprXPos(k) - 21)) {
     OamEnt *v5 = get_OamEnt(oam_buf, spr_oamindex[k]);
     if ((uint8)(player_on_screen_pos_x - v5[65].xpos + 12) < 0x18 && (uint8)(player_on_screen_pos_y - v5[65].ypos + 12) < 0x18) {
+#ifdef SMW_RANDOMIZER
+      if (g_rando_bait_hurts) {  // JSL $00:F154: the hurt-block code's JSL $00:F5B7
+        DamagePlayer_Hurt();
+      } else {
+        spr_table151c[k] = 0;
+        SpawnScoreSpriteAtPlayerPosition_LakituEntry();
+      }
+#else
       spr_table151c[k] = 0;
       SpawnScoreSpriteAtPlayerPosition_LakituEntry();
+#endif
     }
   }
-  spr_oamindex[k] = 56;
-  uint8 v6 = 56;
+  uint8 v6 = UBER_OAM_FIXED(0x2E6EC, k, 56);  // a hack's sprite tile patch: 2 tiles after its slot
+  spr_oamindex[k] = v6;
   for (int8 i = 7; i >= 0; --i) {
     OamEnt *v8 = get_OamEnt(oam_buf, v6);
     v8[64].xpos = misc_scratch7e185e;
@@ -7128,6 +7378,12 @@ void Spr08E_WarpHole_Return02EAF1() {  // 02eaf1
 }
 
 void CheckPlayerToNormalSpriteColl_SpawnFeatherFromSuperKoopa(uint8 k) {  // 02eaf2
+#ifdef SMW_RANDOMIZER
+  if (g_rando_pw.koopa_nocape) {  // removeCape
+    Rando_SuperKoopaNoCape(k);
+    return;
+  }
+#endif
   uint8 j = FindFreeNormalSpriteSlot_HighPriority();
   if ((j & 0x80) == 0) {
     spr_current_status[j] = 8;
@@ -7150,7 +7406,7 @@ void SprXXX_SuperKoopas(uint8 k) {  // 02eb31
     UpdateNormalSpritePosition_X(k);
     UpdateNormalSpritePosition_Y(k);
     if (spr_spriteid[k] == 115) {
-      kSprXXX_SuperKoopas_SuperKoopaPtrs[spr_table00c2[k]](k);
+      if (SMW_FUNC_PTR_OK(spr_table00c2[k], 3)) kSprXXX_SuperKoopas_SuperKoopaPtrs[spr_table00c2[k]](k);
     } else {
       spr_xspeed[k] = kSprXXX_SuperKoopas_NonGroundedKoopaXSpeed[spr_table157c[k]];
       SprXXX_SuperKoopas_02EBF8(k);
@@ -7505,10 +7761,20 @@ void Spr086_Wiggler(uint8 k) {  // 02f035
     uint8 v19 = spr_oamindex[v17];
     do {
       OamEnt *v20 = get_OamEnt(oam_buf, v19);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      // $02:F231/$02:F23D/$02:F245: the ADC/SBCs take the carry of the SBC before (issue 20261208-105726)
+      uint8 xc = v20[65].xpos >= (uint8)player_on_screen_pos_x, sy = v20[65].ypos - player_on_screen_pos_y;
+      uint8 yb = v20[65].ypos < (uint8)player_on_screen_pos_y, yb2 = sy < 16 + yb;
+      if ((uint8)(v20[65].xpos - player_on_screen_pos_x + 12 + xc) < 0x18) {
+        uint8 v21 = sy - 16 - yb;
+        if (player_riding_yoshi_flag)
+          v21 -= 16 + yb2;
+#else
       if ((uint8)(v20[65].xpos - player_on_screen_pos_x + 12) < 0x18) {
         uint8 v21 = v20[65].ypos - player_on_screen_pos_y - 16;
         if (player_riding_yoshi_flag)
           v21 -= 16;
+#endif
         if ((uint8)(v21 + 12) < 0x18) {
           if (timer_star_power) {
             spr_current_status[v17] = 2;
@@ -7839,6 +8105,10 @@ void ProcessClusterSprites() {  // 02f810
   for (uint8 i = 19; (i & 0x80) == 0; --i) {
     spr_current_slotid = i;
     uint8 v2 = cluster_spr_spriteid[i];
+#ifdef SMW_UBERASM
+    if (v2 && g_csp_on && CSpr_Cluster(i, v2))  // a custom cluster sprite (smw_custom_sprites.c)
+      continue;
+#endif
     if (v2)
       ProcessClusterSprites_02F821(i, v2);
   }
@@ -7849,7 +8119,8 @@ void ProcessClusterSprites_Return02F820(uint8 k) {  // 02f820
 }
 
 void ProcessClusterSprites_02F821(uint8 k, uint8 a) {  // 02f821
-  kProcessClusterSprites_ClusterSpritePtrs[a](k);
+  if (SMW_FUNC_PTR_OK(a, 9))  // a hack's own cluster sprite: nothing to run (smw_custom_sprites.c runs PIXI's)
+    kProcessClusterSprites_ClusterSpritePtrs[a](k);
 }
 
 void ClusterSpr07_ReappearingBoo(uint8 k) {  // 02f83d
@@ -8068,21 +8339,43 @@ void ClusterSpr03_BooCeiling(uint8 k) {  // 02fbc7
   if (!k) {
     if (!(flag_sprites_locked | counter_global_frames & 7)) {
       uint8 v1 = GetRand() & 0x1F;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+      uint8 c = v1 >= 0x14;  // the CMP #$14's carry, still there at $02:FBF5
+#endif
       if (v1 >= 0x14)
         v1 -= (v1 < 0x14) + 20;
       uint8 v2 = v1;
       if (!cluster_spr_table0f86[v1]) {
         ++cluster_spr_table0f86[v1];
         cluster_spr_table0f9a[v1] = 32;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+        // $02:FBF5-$02:FC13: the SBC/ADC pairs take the carry the C dropped, the PHP'd one is
+        // added to the low byte too ($02:FBFA), the y pair gets the x's last carry (issue 20261208-105726)
+        uint8 lx = mirror_current_layer1_xpos, x1 = cluster_spr_xpos_lo[v2] - lx - !c;
+        uint8 c1 = cluster_spr_xpos_lo[v2] >= lx + !c, c2 = (x1 + lx + c1) >> 8;
+        uint8 c3 = ((uint8)(x1 + lx + c1) + c2) >> 8;
+        c = ((uint8)(HIBYTE(mirror_current_layer1_xpos) + c3) + c2) >> 8;
+        uint16 xpos = WIDE_SEL(x1 + c1 + c2, ClusterWrapWx(v2)) + mirror_current_layer1_xpos;
+#else
         uint16 xpos = WIDE_SEL((uint8)(cluster_spr_xpos_lo[v2] - mirror_current_layer1_xpos), ClusterWrapWx(v2)) + mirror_current_layer1_xpos;
+#endif
         SetHiLo(&cluster_spr_xpos_hi[v2], &cluster_spr_xpos_lo[v2], xpos);
         SetSprXPos(0, xpos);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+        uint8 ly = mirror_current_layer1_ypos, y1 = cluster_spr_ypos_lo[v2] - ly - !c;
+        uint16 ypos = y1 + (cluster_spr_ypos_lo[v2] >= ly + !c) + mirror_current_layer1_ypos;
+#else
         uint16 ypos = (uint8)(cluster_spr_ypos_lo[v2] - mirror_current_layer1_ypos) + mirror_current_layer1_ypos;
+#endif
         SetHiLo(&cluster_spr_ypos_hi[v2], &cluster_spr_ypos_lo[v2], ypos);
         SetSprYPos(0, ypos);
         cluster_spr_table0f72[v2] = ypos & ~3;
         PointU8 pt = AimTowardsPlayer_Bank23(0, 0x10);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+        cluster_spr_table1e52[v2] = pt.y + 9 + g_aim_carry_bank02;  // $02:FC34: the JSR's exit carry
+#else
         cluster_spr_table1e52[v2] = pt.y + 9;
+#endif
         cluster_spr_table1e66[v2] = pt.x;
       }
     }

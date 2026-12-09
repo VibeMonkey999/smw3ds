@@ -180,6 +180,8 @@ void Settings_Defaults(Settings *s) {
   s->volume = 100;
   s->music_volume = 100;
   s->sfx_volume = 100;
+  s->apu_code = kApuCode_Auto;
+  s->amk_driver_c = true;
   Settings_DefaultButtons(s);
   Settings_DefaultHotkeys(s);
   s->state_slot = 1;
@@ -264,6 +266,34 @@ static void ParseFavorites(const char *v, uint8_t *list, int *num, int max) {
   }
 }
 
+// The ROM's path in smw.ini: '#' and ';' start a comment there, so they (and '%') are
+// written as %23, %3B and %25.
+static void UnescapePath(const char *v, char *out, size_t n) {
+  size_t o = 0;
+  for (; *v && o + 1 < n; v++) {
+    unsigned hex;
+    if (*v == '%' && isxdigit((unsigned char)v[1]) && isxdigit((unsigned char)v[2]) &&
+        sscanf(v + 1, "%2x", &hex) == 1 && hex) {
+      out[o++] = (char)hex;
+      v += 2;
+    } else {
+      out[o++] = *v;
+    }
+  }
+  out[o] = 0;
+}
+
+static void EscapePath(const char *v, char *out, size_t n) {
+  size_t o = 0;
+  for (; *v && o + 4 < n; v++) {
+    if (*v == '#' || *v == ';' || *v == '%')
+      o += snprintf(out + o, n - o, "%%%02X", (unsigned char)*v);
+    else
+      out[o++] = *v;
+  }
+  out[o] = 0;
+}
+
 static void ApplyLine(Settings *s, const char *section, const char *key, const char *v) {
   if (!strcasecmp(section, "Display")) {
     if (!strcasecmp(key, "Mode"))
@@ -289,6 +319,15 @@ static void ApplyLine(Settings *s, const char *section, const char *key, const c
       s->music_volume = IniInt(v, s->music_volume, 0, 100);
     else if (!strcasecmp(key, "Effects"))
       s->sfx_volume = IniInt(v, s->sfx_volume, 0, 100);
+    else if (!strcasecmp(key, "AudioCore"))  // a test (issue 20261205-115307): auto, 1, 2 or main
+      s->audio_core = !strcasecmp(v, "1") ? kAudioCore_1 : !strcasecmp(v, "2") ? kAudioCore_2 :
+                      !strcasecmp(v, "main") || !strcasecmp(v, "0") ? kAudioCore_Main :
+                      kAudioCore_Auto;  // (also the removed "idle")
+    else if (!strcasecmp(key, "ApuCode"))  // a test (issue 20261205-115307): auto, o3, o2 or os
+      s->apu_code = !strcasecmp(v, "o3") ? kApuCode_O3 : !strcasecmp(v, "o2") ? kApuCode_O2 :
+                    !strcasecmp(v, "os") ? kApuCode_Os : kApuCode_Auto;
+    else if (!strcasecmp(key, "AmkDriver"))  // a test: c (default) or spc700
+      s->amk_driver_c = strcasecmp(v, "spc700") != 0;
   } else if (!strcasecmp(section, "Controls")) {
     for (int i = 0; i < kSnesBtn_Count; i++)
       if (!strcasecmp(key, kSnesButtonIniNames[i]))
@@ -309,6 +348,8 @@ static void ApplyLine(Settings *s, const char *section, const char *key, const c
       s->special_look = IniBool(v, s->special_look);
     else if (!strcasecmp(key, "AllStarsLuigi"))
       s->allstars_luigi = IniBool(v, s->allstars_luigi);
+    else if (!strcasecmp(key, "Rom"))
+      UnescapePath(v, s->rom, sizeof(s->rom));
   } else if (!strcasecmp(section, "Cheats")) {
     if (!strcasecmp(key, "ItemBoxFavorites"))
       ParseFavorites(v, s->item_favorites, &s->num_item_favorites, kItemFavorites);
@@ -336,6 +377,20 @@ static void ApplyLine(Settings *s, const char *section, const char *key, const c
           s->menu_page = i;
     if (!strcasecmp(key, "DebugLive"))
       s->debug_live = IniBool(v, s->debug_live);
+    if (!strcasecmp(key, "UberAsm"))  // tests: A/B runs of a hack (smw_uberasm.c)
+      s->uberasm_off = !IniBool(v, true);
+    if (!strcasecmp(key, "AmkC"))  // tests: A/B runs of an AddmusicK hack (smw_amk_c.c)
+      s->amk_c_off = !IniBool(v, true);
+    if (!strcasecmp(key, "CpuCache"))  // tests: A/B runs of a hack's 65816 code (snes/cpu_decode.h)
+      s->cpu_cache_off = !IniBool(v, true);
+    if (!strcasecmp(key, "DmaFast"))  // tests: A/B runs of $420B's DMA in one loop (snes/snes.c)
+      s->dma_fast_off = !IniBool(v, true);
+    if (!strcasecmp(key, "SpcCache"))  // tests: A/B runs of the emulated SPC700 (snes/spc_decode.h)
+      s->spc_cache_off = !IniBool(v, true);
+    if (!strcasecmp(key, "CustomBlocks"))  // tests: A/B runs of a hack's custom blocks (smw_custom_blocks.c)
+      s->custom_blocks_off = !IniBool(v, true);
+    if (!strcasecmp(key, "TestPoke"))  // tests: e.g. a hack's message box or a death (main_3ds.c)
+      snprintf(s->test_poke, sizeof(s->test_poke), "%s", v);
     if (!strcasecmp(key, "WhilePlaying"))
       s->menu_while_playing = IniBool(v, s->menu_while_playing);
     if (!strcasecmp(key, "WhilePlayingScreen"))
@@ -413,8 +468,18 @@ static void WriteIni(void) {
          s->display_mode == kDisplayMode_Widescreen ? "widescreen" : "original",
          s->smooth ? "on" : "off", s->stereo ? "on" : "off", s->depth_dim ? "on" : "off",
          s->depth_blur ? "on" : "off", s->gpu_renderer ? "gpu" : "cpu");
-  Append(&buf, &len, &cap, "[Sound]\nEnabled = %s\nVolume = %d\nMusic = %d\nEffects = %d\n\n",
+  Append(&buf, &len, &cap, "[Sound]\nEnabled = %s\nVolume = %d\nMusic = %d\nEffects = %d\n",
          s->sound ? "on" : "off", s->volume, s->music_volume, s->sfx_volume);
+  // Kept only once written by hand (a test; the DEBUG page's switch isn't saved).
+  if (s->audio_core != kAudioCore_Auto)
+    Append(&buf, &len, &cap, "# Where audio is generated (a test): auto, 1, 2 or main\nAudioCore = %s\n",
+           s->audio_core == kAudioCore_1 ? "1" : s->audio_core == kAudioCore_2 ? "2" : "main");
+  if (s->apu_code != kApuCode_Auto)
+    Append(&buf, &len, &cap, "# Which build of the sound chip code runs (a test): auto, o3, o2 or os\nApuCode = %s\n",
+           s->apu_code == kApuCode_O3 ? "o3" : s->apu_code == kApuCode_O2 ? "o2" : "os");
+  if (!s->amk_driver_c)
+    Append(&buf, &len, &cap, "# AddmusicK hacks' sound engine (a test): c or spc700 (emulated)\nAmkDriver = spc700\n");
+  Append(&buf, &len, &cap, "\n");
   Append(&buf, &len, &cap, "[Controls]\n# SNES button = 3DS buttons that press it\n");
   for (int i = 0; i < kSnesBtn_Count; i++) {
     Settings_KeysToText(s->map[i], ", ", keys, sizeof(keys));
@@ -426,8 +491,13 @@ static void WriteIni(void) {
     Settings_HotkeyText(s, i, keys, sizeof(keys));
     Append(&buf, &len, &cap, "%s = %s\n", kHotkeyIniNames[i], strcmp(keys, "-") ? keys : "none");
   }
-  Append(&buf, &len, &cap, "\n[States]\nSlot = %d\n\n[Game]\nSpecialWorldLook = %s\nAllStarsLuigi = %s\n\n[Menu]\nPage = %s\nDebugLive = %s\nWhilePlaying = %s\nTheme = %s\nWhilePlayingScreen = %s\n",
-         s->state_slot, s->special_look ? "on" : "off", s->allstars_luigi ? "on" : "off",
+  char rom[sizeof(s->rom) * 3];
+  EscapePath(s->rom, rom, sizeof(rom));
+  Append(&buf, &len, &cap, "\n[States]\nSlot = %d\n\n[Game]\n"
+         "# Where the game data comes from: a ROM's path, built-in or data-folder (picked at\n"
+         "# start; hold SELECT while the game starts to pick again)\nRom = %s\n"
+         "SpecialWorldLook = %s\nAllStarsLuigi = %s\n\n[Menu]\nPage = %s\nDebugLive = %s\nWhilePlaying = %s\nTheme = %s\nWhilePlayingScreen = %s\n",
+         s->state_slot, rom, s->special_look ? "on" : "off", s->allstars_luigi ? "on" : "off",
          kMenuPageIniNames[s->menu_page],
          s->debug_live ? "on" : "off", s->menu_while_playing ? "on" : "off", MenuTheme_Name(s->menu_theme),
          s->screen_off ? "off" : "background");

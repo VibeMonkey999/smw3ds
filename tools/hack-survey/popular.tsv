@@ -1,0 +1,62 @@
+# The ~50 most popular Super Mario World hacks (the hack survey notes), 2026-12-04. From search-engine
+# snippets of SMW Central pages (the site refuses automated requests): downloads are
+# approximate (the highest snapshot seen, snapshots differ 10-30 %), "?" = not verified.
+# Details page: https://www.smwcentral.net/?p=section&a=details&id=<smwc_id>
+# version: what the hand download of 2026-12-04 was; patch: part of the patch file name the
+# survey uses when the zip holds several (else the biggest .bps).
+# rank	slug	name	author	smwc_id	downloads	rating	year	type	popularity	version	patch
+1	14059-nsmw1	New Super Mario World 1: The Twelve Magic Orbs	Pink Gold Peach	14059	118000	4.3	2016	Standard: Intermediate	downloads	1.4	
+2	21541-nsmw2	New Super Mario World 2: Around The World	Pink Gold Peach	21541	109000	4.8	2019	Standard: Advanced	downloads; outside best-of lists		
+3	15939-mimdr	Mario is Missing! Done Right	Gamma V	15939	94000	4.5	2017	Standard: Casual	downloads (possibly inflated)	"Fixed Intros" patch	
+4	x-ihateyou	I HATE YOU	Ersanio	?	89000	4.5	2016	Standard: Newcomer	downloads (possibly inflated)		
+5	16059-kaizo1	Kaizo Mario World	T. Takemoto	16059	87000	4.5	2007	Kaizo	downloads; outside fame (origin of Kaizo)	English and Japanese patches	english
+6	12810-testsmc	test.smc / The old and new Mario World	yogui	12810	85000	?	?	?	downloads (said to be bot-inflated)		
+7	x-bigboo	Big Boo's Revenge	Tobias94	?	71600	3.7	2022	Standard: Hard	downloads		
+8	6099-brutal	Brutal Mario (Super Kitiku Mario)	carol	6099	70000	4.5	2014	Standard	downloads; outside fame	Demo 7 (English and Japanese)	english
+9	9926-archipelago	Archipelago of Truth Collection	Onyx	9926	69000	4.4	2015	Standard: Casual/Normal	downloads	Demo 2007, Beta 2008, Demo 2009	demo_2009
+10	4990-rdl	SMW: Return To Dinosaur Land	RAGB	4990	67000	4.5	2008	Standard: Casual	downloads; featured	English and Spanish	return_to
+11	13017-the	'the	Medic, Torchkas, underway	13017	63000	?	?	?	downloads	internal title CORONATION DAY	
+12	17688-megamario	Mega Mario World: Another Universe	yoshi3706	17688	62700	4.4	2018	Standard: Casual/Normal	downloads	1.2 (English and Spanish)	english
+13	28693-7statues	SMW: The Secret of the 7 Golden Statues	mario90	28693	58000	4.1	2010	Standard: Intermediate	downloads		
+14	10302-ysq	Yoshi's Strange Quest	yoshifanatic	10302	58000	?	2015	Standard: Master	downloads	1.3	
+15	14812-vldc9	9th Annual VLDC: Compilation Hack	SMW Central	14812	55500	4.7	2016	Contest collab	downloads	1.11	
+16	17441-quickie	Quickie World	Valdio	17441	54800	?	2018	Kaizo: Beginner	downloads; Hall of Fame	1.12	
+17	19145-babykaizo	Baby Kaizo World	Nowieso	19145	49000	4.6	2018	Kaizo: Beginner	downloads	with and without death counter	babykaizoworld.bps
+18	10042-primal	Primal Mario World	PineappleProducer	10042	48000	3.5	2015	Standard: Easy	downloads	Demo 2	
+19	x-coop1	2 Player Co-op Quest!	cyphermur9t	?	47000	4.4	2013	Standard: Normal	downloads		
+20	29091-avventure	Le avventure di Mario 1	Wakana	29091	46000	?	2022	Standard	downloads	fixed (English and Italian)	english
+21	11374-dram	Super Dram World	PangaeaPanga	11374	45000	?	2015	Kaizo	downloads	1.3 (and 1.2)	v1.3.bps
+22	14495-jump	JUMP	worldpeace + JUMP Team	14495	44000	4.5	2016	Standard: Very Hard	downloads; featured	1.04	
+23	21058-xalabaias	Uma Aventura Xalabaias	MaxwelHacks	21058	43800	?	2019	Standard	downloads	Portuguese and English	xalabaias_adventure
+24	20091-kindergarten	Panga's Kaizo Kindergarten	PangaeaPanga	20091	43000	?	?	Kaizo (tutorial)	downloads; Hall of Fame	1.09	
+25	13836-maar	Mario's Amazing Adventure Revitalized	superwiidude	13836	43000	?	2016	Standard: Casual	downloads		
+26	x-vipwall4	VIP and Wall Mix 4: Mario Edition	VIPPER team	?	39700	?	?	Standard: Advanced	downloads; outside fame		
+27	19541-gpw2	Grand Poo World 2	Barbarian	19541	38800	4.6	2019	Kaizo	downloads; Hall of Fame; streamers	1.1	
+28	18238-invictus	Invictus	juzcook	18238	37200	4.8	2018	Kaizo: Intermediate	downloads; Hall of Fame	1.0	
+29	6267-smwbeta	Super Mario World Beta	Yoshi Master	6267	36900	?	2014	Standard: Newcomer	downloads		
+30	17289-gpw1	Grand Poo World	Barbarian	17289	34800	?	?	Kaizo	downloads	1.2	
+31	19720-jumphalf	JUMP½	JUMP Team	19720	33700	4.7	2019	Standard	downloads; Hall of Fame	1.01	
+32	19279-quickie2	Quickie World 2	Valdio	19279	29500	?	2019	Kaizo: Beginner	downloads; Hall of Fame		
+33	10907-itemabuse3	Item Abuse 3	PangaeaPanga?	10907	28200	4.4	?	Pit: Grandmaster	downloads	1.0	
+34	10412-windows	Windows Mario World	BetaMaster64	10412	26200	4.5	2015	Demo	downloads		
+35	32593-2kaizo2learn	2Kaizo2Learn	BlueRibbonHighLife	32593	25300	?	?	Kaizo (tutorial)	downloads	1.0	
+36	7011-srp2	The Second Reality Project 2 Reloaded	FPI	7011	24400	4.3	?	Standard: Advanced	downloads; classic	2.2	
+37	9541-srp1	The Second Reality Project Reloaded	FPI	9541	24000	?	?	Standard	downloads; classic	1.2	
+38	15587-avsmw	A Very Super Mario World	SchwerMuta	15587	21500	?	2021	Standard: Intermediate	downloads		
+39	x-coop2	2 Player Co-op Quest 2	cyphermur9t	?	21000	4.6	2014	Standard: Normal	downloads		
+40	18612-akogare	Akogare Mario World	Mega	18612	19800	4.9	?	Kaizo: Intermediate	downloads; Hall of Fame	1.2 (normal and SNES Classic)	akogare_v1.2.bps
+41	15968-dram2	Super Dram World 2	PangaeaPanga	15968	19700	?	?	Kaizo	downloads; Hall of Fame	1.3 (with and without death counter)	super_dram_world_2_v1.3.bps
+42	34324-nsmw1pu	NSMW1: Twelve Magic Orbs Powered-Up	Pink Gold Peach	34324	19200	?	2023	Standard: Intermediate	downloads	2.0.1 (English and Portuguese)	en-us
+43	5420-smwcp1	An SMW Central Production	SMW Central	5420	17800	?	2009?	Collab	downloads; classic collab		
+44	16060-kaizo3	Kaizo Mario World 3	T. Takemoto	16060	17300	4.6	2012	Kaizo	downloads; outside fame	English, Japanese, infinite lives	english
+45	6255-drmario	Dr. Mario World Redrawn	B.B.Link	6255	16200	?	?	Standard	downloads	1.3	
+46	x-mkm2	Mushroom Kingdom Meltdown 2	cyphermur9t	?	15900	3.9	2022	Standard: Hard	downloads		
+47	9678-sdw	Super Demo World: The Legend Continues	FuSoYa	9678	15000	?	2003	Standard: Hard	downloads; classic	1.10 (dwtlc.bps)	
+48	16058-kaizo2	Kaizo Mario World 2	T. Takemoto	16058	15000	4.3	2007	Kaizo: Expert	downloads; outside fame	English and Japanese	english
+49	39482-smw2025	Super Mario World 2025	Hamilton64	39482	14200	?	2025	Standard (SA-1 per a snippet)	downloads	English and Portuguese	english
+50	5258-msq	Mario's Strange Quest	yoshifanatic	5258	12200	?	?	Standard: Intermediate	downloads	1.6	
+51	33456-lostadv	SMW: The Lost Adventure Episode I Remastered	RichardDS90, isaix	33456	11700	4.9	2022	Standard: Normal	downloads		
+52	30718-smwcp2	Super Mario World Central Production 2	SMW Central	30718	10300	4.4	2020?	Collab	downloads; classic collab	1.1	
+53	37734-nonsense	Nonsense	GbreezeSunset, MiracleWater et al.	37734	7700	4.7	2024	Standard: Very Hard	Hall of Fame		
+54	19352-storks	Storks and Apes and Crocodiles	Morsel	19352	2500	?	2017	Kaizo	Hall of Fame	1.14	
+55	x-gpw3	Grand Poo World 3	Barbarian	-	?	?	2023	Kaizo	streamers (not in SMW Central's moderated list)		

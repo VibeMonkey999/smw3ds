@@ -115,6 +115,16 @@ uint8_t dma_read(Dma* dma, uint16_t adr) {
       return dma->channel[c].unusedByte;
     }
     default: {
+#ifdef SMW_UBERASM
+      // A hack's code (smw_uberasm.c) read an unused register ($43xC-$43xE): open bus.
+      extern bool g_uber_running;
+      if (g_uber_running)
+        return dma->snes->openBus;
+#endif
+#ifdef SMW_LM_OLD
+      if (dma->snes->runningWhichVersion == 1)  // compare mode, the ROM side: the same
+        return dma->snes->openBus;
+#endif
       assert(0);
       return dma->snes->openBus;
     }

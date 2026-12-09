@@ -35,6 +35,16 @@ extern int g_wide_title_l, g_wide_title_r;
 // tilemaps hold: -8 on the SNES (the map's 512 pixels centered on the window), moved so
 // that they are centered on the view.
 int SmwWide_TileCol0(void);
+// Lunar Magic hacks stream their tilemaps with lm.c's own code, which works the columns out
+// again: rows of 20 blocks from 2 left of the window, and when scrolling the column 1 left or
+// 17 right of it (enough for 256 pixels; in the wide view the margins showed old tilemap
+// contents). While the tilemaps hold the wide view's columns (SmwWide_TilesWide), rows are
+// all 32 blocks from SmwWide_TileCol0's first column and the columns loaded when scrolling
+// are its first and last, as in the game's own streaming. WIDE_LM_COL(orig, col): `orig`
+// (the SNES's offset from the window's column) or SmwWide_TileCol0() + col.
+bool SmwWide_TilesWide(void);
+#define WIDE_LM_COL(orig, col) (SmwWide_TilesWide() ? SmwWide_TileCol0() + (col) : (orig))
+#define WIDE_LM_ROW_BLOCKS (SmwWide_TilesWide() ? 32 : 20)
 
 // Sprite tiles (OAM). The SNES's 9-bit x can't hold every position of a 400 pixel view
 // around the window (-160 .. 399), so while the view is wide a tile's byte in the game's
@@ -215,6 +225,8 @@ int SmwWide_Cx(void);
 #define WIDE_WIN_W(w) (w)
 #define WIDE_CX 0
 #define WIDE_TILE_COL0() (-8)
+#define WIDE_LM_COL(orig, col) (orig)
+#define WIDE_LM_ROW_BLOCKS 20
 #endif
 
 // Things the game draws tile by tile itself (extended, minor extended, bounce, coin, score

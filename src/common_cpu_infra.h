@@ -39,12 +39,19 @@ typedef struct RtlGameInfo {
 typedef struct Snapshot {
   uint16 a, x, y, sp, dp, pc;
   uint8 k, db, flags;
+#ifdef SMW_LM_OLD
+  uint8 e;  // the CPU's emulation mode (compare mode on ROM hacks)
+#endif
 
   uint16_t vTimer;
 
   uint8 ram[0x20000];
   uint16 vram[0x8000];
+#ifdef SMW_LM_OLD
+  uint8 sram[0x40000];  // a hack's cart may have more than the game's 2 KB (srp2: 128 KB)
+#else
   uint8 sram[0x2000];
+#endif
 
   uint16 oam[0x120];
   uint16 cgram[0x100];

@@ -98,6 +98,9 @@ void dsp_reset(Dsp* dsp);
 void dsp_cycle(Dsp* dsp);
 uint8_t dsp_read(Dsp* dsp, uint8_t adr);
 void dsp_write(Dsp* dsp, uint8_t adr, uint8_t val);
+#ifdef DSP_WRITE_LOG
+extern void (*g_dsp_write_log)(Dsp* dsp, uint8_t adr, uint8_t val);  // dsp.c
+#endif
 void dsp_getSamples(Dsp* dsp, int16_t* sampleData, int samplesPerFrame);
 void dsp_saveload(Dsp *dsp, SaveLoadInfo *sli);
 

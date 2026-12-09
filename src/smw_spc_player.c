@@ -263,10 +263,29 @@ static void Dsp_Write(SmwSpcPlayer *p, uint8_t reg, uint8 value) {
     dsp_write(p->base.dsp, reg, value);
 }
 
+#ifdef SMW_SPC_PLAYER_TOLERANT
+// SMW_SPC_PLAYER_TOLERANT (3DS build): sound data this player doesn't know (a ROM hack's own
+// sound driver, e.g. AddmusicK, whose data the converter takes for SMW's) must not abort
+// or hang the game. A command the player doesn't implement stops the music (it stays
+// silent until the next song), and every loop that walks sound data has a step budget per
+// tick: data that never reaches a note or an end stops that music or sound effect instead
+// of looping forever. Without the flag: upstream's assert.
+enum { kSpcMaxStepsPerTick = 20000 };
+static int g_spc_steps;
+static bool g_spc_unknown_command;
+#define SPC_GUARD(on_fail) do { if (++g_spc_steps > kSpcMaxStepsPerTick) { on_fail; } } while (0)
+
+static void Not_Implemented(void) {
+  g_spc_unknown_command = true;
+}
+#else
+#define SPC_GUARD(on_fail) do { } while (0)
+
 static void Not_Implemented(void) {
   assert(0);
   printf("Not Implemented\n");
 }
+#endif
 
 static uint16 SpcDivHelper(int a, uint8 b) {
   int org_a = a;
@@ -325,6 +344,9 @@ static void Spc_Reset(SmwSpcPlayer *p) {
 }
 
 static void Spc_Loop_Part2(SmwSpcPlayer *p, uint8 ticks) {
+#ifdef SMW_SPC_PLAYER_TOLERANT
+  g_spc_steps = 0;
+#endif
   int t = p->sfx_timer_accum + (uint8)(ticks * 0x38);
   p->sfx_timer_accum = t;
   if (t >= 256) {
@@ -504,6 +526,7 @@ keep_playing:
   for (;;) {
     p->sfx0_sound_ptr_cur++;
 start_sfx:
+    SPC_GUARD(Sfx0_TurnOffChannel(p); return);
     cmd = p->ram[p->sfx0_sound_ptr_cur];
     if (cmd == 0) {
       Sfx0_TurnOffChannel(p);
@@ -602,6 +625,7 @@ static void Sfx3_Process(SmwSpcPlayer *p) {
   for (;;) {
     p->sfx3_sound_ptr_cur++;
 start_sfx:
+    SPC_GUARD(Sfx3_TurnOffChannel(p); return);
     cmd = p->ram[p->sfx3_sound_ptr_cur];
     if (cmd == 0) {
       Sfx3_TurnOffChannel(p);
@@ -628,6 +652,7 @@ start_sfx:
       p->chan_bit_flags = 0;
       Dsp_Write(p, NON, 0);
       for (;;) {
+        SPC_GUARD(Sfx3_TurnOffChannel(p); return);
         cmd = p->ram[++p->sfx3_sound_ptr_cur];
         if (!(cmd & 0x80))
           break;
@@ -707,7 +732,9 @@ static void Chan7_WriteInstrumentData(SmwSpcPlayer *p, uint8 cmd) {
 
 static void Sfx1_Process(SmwSpcPlayer *p) {
   if (p->new_value_from_snes[1] == 0xff) {
+#ifndef SMW_SPC_PLAYER_TOLERANT
     assert(0);
+#endif
     return;
   }
 
@@ -788,6 +815,20 @@ write_it:
   }
 }
 
+#ifdef SMW_SPC_PLAYER_TOLERANT
+// Music data the player can't follow: the song ends here, as if it had reached its end
+// marker, and every music voice is keyed off. A new song request starts again.
+static void Music_Stop(SmwSpcPlayer *p) {
+  g_spc_unknown_command = false;
+  p->music_ptr_toplevel = 0;
+  p->counter_sf0c = 0;
+  for (int i = 0; i < 8; i++)
+    p->channel[i].pattern_cur_ptr = 0;
+  p->base.port_to_snes[2] = 0;
+  Dsp_Write(p, KOF, ~p->is_chan_on);
+}
+#endif
+
 static void Music_Process(SmwSpcPlayer *p) {
   uint8 cmd;
   int t;
@@ -852,6 +893,7 @@ Music_loop_1:
   if (p->music_ptr_toplevel == 0)
     return;
   for(;;) {
+    SPC_GUARD(Music_Stop(p); return);
     t = WORD(p->ram[p->music_ptr_toplevel]);
     p->music_ptr_toplevel += 2;
     if ((t >> 8) != 0)
@@ -895,6 +937,7 @@ label_a:
       continue;
     }
     for(;;) {
+      SPC_GUARD(Music_Stop(p); return);
       cmd = p->ram[c->pattern_cur_ptr++];
       if (cmd == 0) {
         if (!c->subroutine_num_loops)
@@ -916,6 +959,12 @@ label_a:
       }
       if (cmd >= 0xda) {
         HandleEffect(p, c, cmd);
+#ifdef SMW_SPC_PLAYER_TOLERANT
+        if (g_spc_unknown_command) {
+          Music_Stop(p);
+          return;
+        }
+#endif
         continue;
       }
       if (!(p->is_chan_on & p->cur_chan_bit))
@@ -1092,9 +1141,17 @@ pitch_env:
     };
     Dsp_Write(p, EDL, p->ram[c->pattern_cur_ptr++]);
     Dsp_Write(p, EFB, p->ram[c->pattern_cur_ptr++]);
+#ifdef SMW_SPC_PLAYER_TOLERANT
+    // A hack's song with a filter number past the 2 (drmario): the driver's read, the table at
+    // ARAM $12AD indexed by X = the number * 8 (8 bits), instead of a read past this one.
+    uint8 fir = p->ram[c->pattern_cur_ptr++];
+    for (int i = 0; i < 8; i++)
+      Dsp_Write(p, FIR0 + i * 16, fir < 2 ? kEchoFirParameters[fir * 8 + i] : p->ram[0x12ad + (uint8)(fir * 8 + i)]);
+#else
     const int8_t *ep = kEchoFirParameters + p->ram[c->pattern_cur_ptr++] * 8;
     for (int i = 0; i < 8; i++)
       Dsp_Write(p, FIR0 + i * 16, *ep++);
+#endif
     break;
   }
   case 0xf2:
@@ -1150,6 +1207,10 @@ static void WriteVolumeToDsp(SmwSpcPlayer *p, Channel *c, uint16 volume) {
     return;
   for (int i = 0; i < 2; i++) {
     int j = volume >> 8;
+#ifdef SMW_SPC_PLAYER_TOLERANT
+    if (j >= 21)  // a pan value out of the table's range (unknown data): the loudest side
+      j = 20, volume = 20 << 8;
+#endif
     assert(j < 21);
     uint8 t = kVolumeTable[j] + ((kVolumeTable[j + 1] - kVolumeTable[j]) * (uint8)volume >> 8);
     t = t * c->final_volume >> 8;
@@ -1167,6 +1228,26 @@ static const  uint8 kEffectByteLength[] = {
 };
 
 static bool WantWriteKof(SmwSpcPlayer *p, Channel *c) {
+#ifdef SMW_SPC_PLAYER_TOLERANT
+  // Looks ahead at most 256 commands, inside the 64 KiB, and stops at a command it
+  // doesn't know (kEffectByteLength ends at 0xf2).
+  uint16 ptr = c->pattern_cur_ptr;
+  for (int n = 0; n < 256; n++) {
+    uint8 cmd = p->ram[ptr++];
+    if (cmd == 0)
+      return true;
+
+    for (int m = 0; !(cmd & 0x80) && m < 3; m++)
+      cmd = p->ram[ptr++];
+
+    if (cmd == 0xc6)
+      return false;
+    if (cmd < 0xda || cmd - 0xda >= (int)sizeof(kEffectByteLength))
+      return true;
+    ptr += kEffectByteLength[cmd - 0xda] - 1;
+  }
+  return true;
+#else
   int ptr = c->pattern_cur_ptr;
   for (;;) {
     uint8 cmd = p->ram[ptr++];
@@ -1182,6 +1263,7 @@ static bool WantWriteKof(SmwSpcPlayer *p, Channel *c) {
       return true;
     ptr += kEffectByteLength[cmd - 0xda] - 1;
   }
+#endif
 }
 
 static void HandleNoteTick(SmwSpcPlayer *p, Channel *c) {
@@ -1365,7 +1447,12 @@ static void SmwSpcPlayer_Upload(SpcPlayer *p_in, const uint8_t *data) {
 }
 
 SpcPlayer *SmwSpcPlayer_Create(void) {
+#ifdef SMW_SPC_PLAYER_TOLERANT
+  // 16 bytes after the 64 KiB: instrument and pointer reads at the end of it stay inside.
+  SmwSpcPlayer *p = (SmwSpcPlayer *)calloc(1, sizeof(SmwSpcPlayer) + 16);
+#else
   SmwSpcPlayer *p = (SmwSpcPlayer *)malloc(sizeof(SmwSpcPlayer));
+#endif
   memset(p, 0, sizeof(SmwSpcPlayer));
   p->base.dsp = dsp_init(p->ram);
   p->base.ram = p->ram;

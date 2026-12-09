@@ -1,5 +1,9 @@
 # Building, installing and testing
 
+Just want to play? Download a release instead: see the README's
+[Download and install](../README.md#download-and-install). This guide is for building the
+port yourself and for its tests.
+
 Everything here was developed and tested on Linux (x86-64). The scripts are POSIX shell and
 bash, so macOS or WSL may work, but that is untested.
 
@@ -41,7 +45,9 @@ as in the original game (Mario's sprites in Luigi's colours). Nothing else depen
 Both All-Stars versions give the same result, byte for byte.
 
 **Never commit or share the ROMs, or anything made from them** (`*.dat`, the builds in
-`dist/`, the banner in `.tools/banner/`).
+`dist/`, the banner in `.tools/banner/`). Only `.tools/banner/original/` is ours: the
+port's own icon, banner and sound (`tools/banner/original.py`), which builds made without
+your ROM use.
 
 ## 3. Game data
 
@@ -74,14 +80,19 @@ python3 assets/extract_luigi.py --rom "$PWD/roms/Super Mario All-Stars + Super M
 ## 4. 3DS build
 
 ```sh
-tools/stage-sd.sh           # game data + build + dist/sd/, ready for the SD card
+tools/stage-sd.sh           # ROM-free build → dist/share/, ready for the SD card (can be shared)
+tools/stage-sd.sh --with-rom  # the game data from your ROM inside → dist/sd/ (yours only)
 tools/build-3ds.sh          # just the program: src/platform/3ds/smw3ds.3dsx and smw3ds.cia
 tools/build-3ds.sh clean
 ```
 
-`tools/stage-sd.sh` builds the game data **into** the `.3dsx` and the `.cia` (their RomFS),
-and makes the `.cia`'s icon, banner and banner sound from your ROM. Copy the *contents*
-of `dist/sd/` to the root of the SD card:
+`tools/stage-sd.sh` makes the ROM-free build by default (next section): nothing from the
+ROM inside, the game asks for the ROM on the SD card in its ROM picker.
+
+`tools/stage-sd.sh --with-rom` builds the game data **into** the `.3dsx` and the `.cia`
+(their RomFS) instead, and makes the `.cia`'s icon, banner and banner sound from your ROM.
+Copy the *contents* of `dist/sd/` (or `dist/share/` for the default build) to the root
+of the SD card:
 
 ```
 sdmc:/3ds/smw3ds/smw3ds.3dsx       # Homebrew Launcher
@@ -95,7 +106,55 @@ the installed `.cia` share them.
 A plain `tools/build-3ds.sh` build has no game data inside. It reads
 `sdmc:/3ds/smw3ds/smw_assets.dat` (and `luigi_assets.dat`) from the SD card instead. When
 both exist, the copy inside the program wins, since it always matches the program's
-version. Without either, the game shows an error screen saying so.
+version. Without either, the game opens the ROM picker (below).
+
+### Shared builds: the ROM picked on the console
+
+`tools/stage-sd.sh` (the default; `--rom-free` is accepted too) makes a build that holds
+nothing from the ROM (`dist/share/`: no game data inside at all, original icon and
+banner), so it can be shared; the releases are this build. It needs no ROM to build
+(with a ROM in `roms/`, it also checks that no piece of it ended up in the files). Whoever
+plays it copies their own Super Mario World (USA) ROM (`.sfc` or `.smc`, with or without
+a 512-byte copier header) anywhere on the SD card. On the first start the **ROM picker**
+opens: a file browser from the SD root (D-pad, A opens a folder or picks a file, B goes
+up, L/R page, touch works too). Each `.sfc`/`.smc` is labelled from its header (USA,
+JAPAN, EUROPE, a hack's Lunar Magic version (LM 2.53) or ROM HACK, SA-1, EXLOROM, NOT SMW;
+`.zip`/`.7z`: UNZIP IT); only the USA game can
+be picked, and only if it's the unmodified one (checked by its CRC-32). The
+All-Stars ROM is labelled ALL-STARS: it's for Luigi's look (LUIGI ROM, below). The game
+data is then built from it by the port's built-in converter (the same one as for ROM
+hacks; about a second) and the game starts. Lunar Magic ROM hacks can be picked
+too (not SA-1, or hacks over 4 MB): the box says what of the hack's own code runs (UberASM, custom
+sprites, AddmusicK), whether it should play (green) or some of its custom code may not run
+(orange), and when its music may crackle on an Old 3DS (see the README's ROM hacks section).
+
+The picked ROM is remembered (`[Game] Rom = ...` in `smw.ini`) and loaded at every
+start; if it's gone or changed, the picker opens again and says why. To play another
+one, press **CHANGE ROM** on the menu's GAME page (above RESET GAME; it shows where the
+current data came from: BUILT-IN, DATA FILE or ROM FILE): the picker opens over the paused game, and the
+game restarts with what you pick, no restart of the program (save files stay; B at the
+root or START goes back without changing anything). **Holding SELECT while the game
+starts** opens the picker too. Builds with the game data inside, and
+`smw_assets.dat` in the data folder, are listed at the top of the root as well; a ROM
+picked in such a build is converted the same way.
+Until something is picked, the first source found is used as before: the data inside
+the program, `smw_assets.dat`, then `smw.sfc`/`smw.smc` in `sdmc:/3ds/smw3ds/`.
+
+**Luigi's All-Stars look without the PC:** copy the All-Stars ROM (USA or Europe,
+`.sfc`/`.smc`, any file name, SMC header or not) to the SD card, then in the menu's GAME
+page press **LUIGI ROM**: the ROM picker opens for it. Browse to the ROM and press A, or
+use **SCAN SD** at the top of the root to have the game look for it in
+`sdmc:/3ds/smw3ds/`, the SD card root, `sdmc:/roms/`, `sdmc:/roms/snes/` and the folder of
+the picked Super Mario World ROM. That reads the 2.5 MB ROM once (about a second); the
+result is kept as `sdmc:/3ds/smw3ds/luigi_assets.dat` (replacing the one there was),
+after which the ROM isn't needed any more, and LUIGI ROM says READY. With no
+`luigi_assets.dat` at all (none inside the program, none on the SD card) the game also
+does that search by itself at start. Other files cost nothing: only `.sfc`/`.smc` files of
+the All-Stars ROM's exact size and header title are read, and its SHA-1 must match.
+While a ROM hack is loaded, LUIGI ROM and LUIGI LOOK aren't on the GAME page and a hack's
+Luigi always has the hack's own graphics: the All-Stars look is only for the unmodified
+game (LUIGI LOOK's setting stays as it is for it). The same goes for HALLOWEEN PALETTE: a
+hack shows the Special World's passed look as its ROM does on the SNES.
 
 **Sound** needs the console's DSP firmware, dumped once to `sdmc:/3ds/dspfirm.cdc` with the
 [DSP1](https://github.com/zoogie/DSP1) homebrew. Without it the game runs silently and the
@@ -108,11 +167,13 @@ bottom screen says so.
 | Try a build right now | Homebrew Launcher → press **Y** (NetLoader) | `tools/send-3ds.sh` |
 | Install or update the files on the SD card | start **ftpd** (e.g. from Universal-Updater) | `tools/ftp-push.sh <address ftpd shows>` |
 
-- `send-3ds.sh` builds (data inside), sends the `.3dsx` with `3dslink` and starts it. It
-  finds the 3DS on the network by itself, or takes its address
+- `send-3ds.sh` builds (ROM-free, as `stage-sd.sh`), sends the `.3dsx` with `3dslink`
+  and starts it. It finds the 3DS on the network by itself, or takes its address
   (`tools/send-3ds.sh 192.168.1.50`).
-- `ftp-push.sh` builds both files (data inside) and uploads them to `sdmc:/3ds/smw3ds/`
+- `ftp-push.sh` builds both files (ROM-free) and uploads them to `sdmc:/3ds/smw3ds/`
   and `sdmc:/cias/` (ftpd's default port 5000).
+- Both take `--with-rom` for the build with the game data from your ROM inside (then no
+  ROM has to be on the SD card, and Luigi has his All-Stars look from `roms/`).
 - Both remember the last address in `.tools/3ds-ip`. PC and 3DS must be on the same network.
 
 ### Version
@@ -129,7 +190,37 @@ bottom-screen menu (touch the screen): pages GAME, VIDEO, SOUND, PAD, SAVE, CHEA
 DEBUG, switched with L/R. The settings are written to `sdmc:/3ds/smw3ds/smw.ini` about a
 second after a change; deleting that file restores the defaults. The battery save is
 `sdmc:/3ds/smw3ds/saves/smw.srm` (with a `.bak` copy), the save states
-`saves/state1.sav` to `state10.sav`.
+`saves/state1.sav` to `state10.sav`. That folder is the unmodified game's, whichever way
+it was loaded (built-in data, `smw_assets.dat` or the USA ROM). Other game data (a ROM
+hack, or a `smw_assets.dat` made from one) has its own folder with the same files,
+`saves/hacks/<name>/`: `<name>` is the ROM file's name without its extension
+(`smw_assets` for a `smw_assets.dat`), so a renamed ROM starts with empty saves and a
+new version of a hack under the same name keeps them. CHANGE ROM switches the folder
+with the game.
+
+Test setting (AddmusicK music crackling on an Old 3DS): where the
+sound is generated. In `smw.ini`, `[Sound]` `AudioCore = auto` (the default: core 1 on an
+Old 3DS, core 2 on a New 3DS), `1`, `2` or `main` (the main core, next to the game, at a
+higher priority than it). (`idle` was a test that was removed; an `smw.ini` that still has
+it gets `auto`.) The game keeps a line written by hand (it writes `AudioCore` back only
+when it isn't `auto`). The DEBUG page's footer button `C1 50%` switches it live and isn't
+saved: right / A steps audio's share of core 1 (80 to 30 %), then `MAIN`, then back to
+core 1 (New 3DS: `C2` and `MAIN`). The page's AUDIO line names the core; its line 8 shows
+the sound chip's work per block (`SPC`, `DSP`, ms). A second test, `[Sound]`
+`ApuCode = auto` (the default), `o3`, `o2` or `os`:
+which compiled copy of the sound chip code runs. `auto` is `os` while an AddmusicK hack's
+music plays (the smallest copy fits an Old 3DS's instruction cache best: ~23 % less work
+per block there) and `o3` for the game's own sound; the sound is the same with each. The
+game writes `ApuCode` back only when it isn't `auto`. A third, `[Sound]` `AmkDriver = c`
+(the default) or `spc700`: an AddmusicK hack's sound
+engine done in C where it is a known AddmusicK version (1.0.5-1.0.11, an earlier 1.0.x,
+1.0.5 built with the P-switch song as a sound effect), or always on the
+emulated SPC700 as before; the sound is the same. With a hack, the DEBUG page's line 8 then
+reads `WAKE x SPC x C x DSP x` and which engine plays (`1.0.8`: that version in C,
+`<1.0.5` an AddmusicK before 1.0.5, `1.0.5 PSW` 1.0.5 with `!PSwitchIsSFX`;
+`SPC700`: an engine the C driver doesn't know; `?`: not known yet, e.g. right after a song
+upload; `OFF`: `AmkDriver = spc700`). The game writes `AmkDriver` back only when it is
+`spc700`.
 
 ## 6. PC reference build
 

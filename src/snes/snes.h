@@ -97,4 +97,10 @@ void snes_runCycle(Snes *snes);
 void snes_runCpu(Snes *snes);
 
 extern int snes_frame_counter;
+
+#if defined(SMW_UBERASM) && !defined(DMA_FAST_OFF)
+// $420B's DMA in one loop instead of per cycle (snes.c); g_dma_fast_off: the per-cycle loop.
+#define DMA_FAST
+extern bool g_dma_fast_off;
+#endif
 #endif

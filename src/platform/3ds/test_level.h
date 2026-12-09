@@ -17,8 +17,19 @@
 // A sublevel's translevel (RAM $13BF) is YI's then; bits 16-23 give the one it has in the
 // game, written at the door (e.g. 0x1800F8: the Sunken Ghost Ship's Boo room, translevel
 // 0x18, which the 3D depths and see-through enemies tell apart by it).
+// 0x2000 + N: the door is secondary exit N (0x000-0x1FF) instead, as a pipe whose screen
+// exit names it (Lunar Magic's form, $19D8 = 0x06 | high bit): the level and entrance its
+// tables give (e.g. 0x012008 in Return to Dinosaur Land: level 0x1C2, issue 20261204-220720).
+// 0x8000 + N (with 0x1000): the door is a screen exit to level N's main entrance with Lunar
+// Magic's flag bit 3 ($19D8 = 0x0C | high bit): its midway entrance if the level has its own
+// midway settings (src/lm_midway.c), else water. E.g. 0x069106 in Logic World.
+// 0x4000 + a level on the overworld: the first level tile Mario enters from the overworld
+// becomes that level, whatever it is (ROM hacks whose start map has no YI1/YI2 tile; e.g.
+// 0x4101 in All in a Day's World: Pom's Cavern, translevel 0x25).
 #pragma once
 #include "types.h"
+#include <stdbool.h>
+extern bool g_lunar_magic;  // smw_rtl.c: the data is a Lunar Magic hack's
 
 // level: level number as in Lunar Magic (0x000-0x024 main map, 0x101-0x138 submaps,
 // anything else: a sublevel, see above). 0x139-0x13B (translevels 0x5D-0x5F) have no
@@ -27,12 +38,17 @@
 // mismatch the real game can't reach).
 static inline void TestLevel_BeforeFrame(uint8 *ram, int level) {
   static int saved_map = -1, frames_in_level = -1;  // -1: not armed (e.g. the intro level)
+  static int first_tile = 0;  // 0x4000: 1 once the overworld was seen, 2 once a tile was taken
   uint8 mode = ram[0x100];  // game mode: 0x0E overworld, 0x0F-0x14 entering/in a level
   uint8 *map = ram + 0x1F11;  // submap of player 1; level number high byte = (map != 0)
   uint8 *tiles = ram + 0xD000;  // overworld tile -> translevel (level data inside levels)
   int sub_trans = level >> 16 & 0xFF;  // the sublevel's translevel (0: leave YI's)
   level &= 0xFFFF;
-  bool sublevel = (level & 0x1000) || !(level <= 0x24 || (level >= 0x101 && level <= 0x138));
+  bool first = level & 0x4000;  // the first level tile entered
+  bool exit_midway = level & 0x8000;  // a screen exit with flag bit 3
+  level &= ~0xC000;
+  bool secondary = level & 0x2000;  // level: a secondary exit number
+  bool sublevel = (level & 0x3000) || !(level <= 0x24 || (level >= 0x101 && level <= 0x138));
   level &= 0xFFF;
   if (sublevel) {
     if (mode == 0x0E) {  // overworld: put the submap back, arm the warp
@@ -42,9 +58,13 @@ static inline void TestLevel_BeforeFrame(uint8 *ram, int level) {
     } else if (mode == 0x14 && frames_in_level >= 0 && ++frames_in_level == 40) {
       for (int i = 0; i < 0x20; i++) {
         ram[0x19B8 + i] = level & 0xFF;  // misc_subscreen_exit_entrance_number_lo
-        ram[0x19D8 + i] = 0;             // misc_subscreen_exit_properties
+        // (Lunar Magic: bit 2 = bit 0 is the level's high byte; without it LmHook_LoadLevelInfo_A
+        // takes it from $13BF >= 0x25 and loaded level N - 0x100 for N >= 0x100, issue 20261207-151712)
+        ram[0x19D8 + i] = secondary ? 0x06 | (level >> 8 & 1) :
+                          exit_midway ? 0x0C | (level >> 8 & 1) :
+                          g_lunar_magic ? 0x04 | (level >> 8 & 1) : 0;  // misc_subscreen_exit_properties
       }
-      ram[0x1B93] = 0;                   // flag_use_secondary_entrance
+      ram[0x1B93] = secondary;           // flag_use_secondary_entrance
       saved_map = map[0];
       map[0] = level >= 0x100;           // the level number's high byte
       ram[0x141A]++;                     // counter_sublevels_entered
@@ -57,6 +77,8 @@ static inline void TestLevel_BeforeFrame(uint8 *ram, int level) {
   }
   uint8 trans = level >= 0x100 ? level - 0xDC : level;
   if (mode == 0x0E) {
+    if (first && !first_tile)
+      first_tile = 1;
     for (int t = 0; t < 0x800; t++)
       if (tiles[t] == 0x29 || tiles[t] == 0x2A)  // YI1, YI2
         tiles[t] = trans;
@@ -66,6 +88,8 @@ static inline void TestLevel_BeforeFrame(uint8 *ram, int level) {
     int t = (x & 0xF) | 16 * (x & 0x10) | 16 * (y & 0xF) | 32 * (y & 0x10);
     if (map[0] & 0xF)
       t += 0x400;
+    if (first_tile == 1)
+      tiles[t] = trans, first_tile = 2;
     if (tiles[t] == trans) {
       // The level number's high byte comes from the submap (YI is submap 1), so pretend
       // to be on the main map for 0x0xx levels, until back on the overworld.
@@ -73,6 +97,8 @@ static inline void TestLevel_BeforeFrame(uint8 *ram, int level) {
       map[0] = level >= 0x100;
       if (!map[0])
         tiles[t & 0x3FF] = trans;  // the main map's half of the table
+      else
+        tiles[(t & 0x3FF) + 0x400] = trans;  // the submaps' half (a hack's YI tile on the main map)
     }
   } else if (mode < 0x0F && saved_map >= 0) {  // back to the overworld: restore first
     map[0] = saved_map;

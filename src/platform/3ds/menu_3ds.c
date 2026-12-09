@@ -21,8 +21,10 @@
 #include "menu_3ds.h"
 #include "bottom_3ds.h"
 #include "menu_theme_3ds.h"
+#include "platform_3ds.h"
 #include "settings_3ds.h"
 #include "smw_rtl.h"  // the character (src/smw_luigi.c)
+#include "smw_amk_driver.h"  // AMK DRIVER (g_amk_driver_mode)
 
 #define T (&g_menu_theme)
 
@@ -124,6 +126,9 @@ static struct {
   int confirm_frames;   // ...frames left to press it again
   int capture;
   bool special_unlocked;
+  bool luigi_pick;      // LUIGI ROM was pressed: the picker opens after the input pass
+  bool rom_pick;        // CHANGE ROM was pressed: likewise
+  bool rom_row_focus;   // ...and the picker closed: CHANGE ROM keeps the cursor (PageGame)
   char debug[kMenuDebugLines][kMenuDebugCols + 1];
   char debug_shown[kMenuDebugLines][kMenuDebugCols + 1];
   int debug_next;
@@ -310,7 +315,7 @@ int Menu_RowChoice(const char *label, const char *value, int color, const char *
   if (M.drawing && r->visible) {
     if (r->fixed) {
       char buf[48];
-      snprintf(buf, sizeof(buf), "%s %s", label, value);
+      snprintf(buf, sizeof(buf), *value ? "%s %s" : "%s", label, value);
       DrawButton(r->x, r->y, r->w, r->h, buf, Focused(i));
     } else {
       bool f = RowBack(r, i);
@@ -458,8 +463,11 @@ static bool ConfirmRow(int what, const char *label, const char *again_label, con
 
 // The character of the 1-player game being played (src/smw_luigi.c); changes the look at
 // once and is remembered for the save file. Also chosen on the game's player screen.
+// Not shown in a hack without the player select (one player, Mario, as the hack has it).
 static void PlayerRow(void) {
   int c = SmwLuigi_MenuCharacter();
+  if (c == -3)
+    return;
   if (c < 0) {
     Menu_RowAction("PLAYER", c == -2 ? "2 PLAYERS" : "PICK AT START", T->dim, kWidget_Disabled);
     return;
@@ -470,13 +478,65 @@ static void PlayerRow(void) {
   }
 }
 
+// LUIGI ROM: the picker takes the bottom screen until the player picks or goes back (the
+// game paused; with PLAY WITH MENU the menu opens for it), then the page again.
+static void LuigiPicker(void) {
+  M.luigi_pick = false;
+  if (M.state != kMenu_Open)
+    Menu_Open();
+  char msg[2 * kMessageChars + 1];
+  if (LuigiRom_Pick(msg, sizeof(msg))) {
+    g_settings.allstars_luigi = true;  // (picked for that look: shown at once)
+    Changed();
+  }
+  M.redraw = true;
+  if (msg[0])
+    Menu_ShowMessage(msg);
+}
+
+// CHANGE ROM: the picker takes the bottom screen like LUIGI ROM's (main_3ds.c); another
+// game picked: the game restarted with it, and the menu hides as after RESET GAME.
+// The SAVE page's LOAD STATE value: the slot's date, read again when the slot or its file
+// changes (PageStates).
+static char g_slot_info[24];
+static int g_slot_info_for = -1;
+
+static void RomPicker(void) {
+  M.rom_pick = false;
+  // Another game may show other rows above CHANGE ROM (a hack hides the Luigi rows and
+  // HALLOWEEN PALETTE): the cursor follows the row, not its number (PageGame), on the
+  // same screen row.
+  Menu_KeepPlaceOfFocus();
+  M.rom_row_focus = true;
+  if (M.state != kMenu_Open)
+    Menu_Open();
+  char msg[2 * kMessageChars + 1];
+  bool changed = Main_ChangeRom(msg, sizeof(msg));
+  if (changed)
+    g_slot_info_for = -1;  // the save states may be another ROM's folder now (saves_3ds.c)
+  M.redraw = true;
+  if (changed && M.state == kMenu_Open)
+    Menu_Hide();
+  if (msg[0])
+    Menu_ShowMessage(msg);
+}
+
 // General things: the character, how the menu behaves and looks, unlocked extras,
-// resetting and quitting.
+// changing the ROM, resetting and quitting.
+// With a ROM hack loaded (Main_IsRomHack), rows that can't be used with one aren't shown
+// at all (rather than greyed out): LUIGI ROM (no extraction for a hack, luigi_rom_3ds.c),
+// LUIGI LOOK and HALLOWEEN PALETTE: a hack plays as its own ROM, with its own Luigi and
+// the Special World's look as on the SNES, whatever those settings say (main_3ds.c,
+// ApplyGameOptions; the user, 2026-12-05: "Luigi turned off in rom hacks. Same with
+// halloween palette.").
+// Hidden rows simply aren't made; FixFocus and the scroll follow the rows of each pass.
 static void PageGame(void) {
   Settings *s = &g_settings;
+  bool hack = Main_IsRomHack();
   PlayerRow();
-  // Luigi's All-Stars art, if luigi_assets.dat is there (docs/SETUP.md).
-  if (SmwLuigi_HasAllStarsData()) {
+  // Luigi's All-Stars art, if luigi_assets.dat is there (docs/SETUP.md); not in a hack.
+  if (hack) {
+  } else if (SmwLuigi_HasAllStarsData()) {
     int v = !s->allstars_luigi;
     static const char *const kLooks[] = { "ALL-STARS", "ORIGINAL" };
     if (CycleRow("LUIGI LOOK", kLooks[v], &v, 2)) {
@@ -486,9 +546,13 @@ static void PageGame(void) {
   } else {
     Menu_RowAction("LUIGI LOOK", "ORIGINAL", T->dim, kWidget_Disabled);
   }
+  // The All-Stars ROM that look is made from: the ROM picker (luigi_rom_3ds.c), opened
+  // after this pass (LuigiPicker). READY: the look's data is loaded.
+  if (!hack && Menu_RowOpen("LUIGI ROM", SmwLuigi_HasAllStarsData() ? "READY" : "NONE", kRowValueColor, "PICK"))
+    M.luigi_pick = true;
   // The Special World's autumn look (the "Halloween" palettes), only once the loaded
-  // save has beaten it: hidden before that.
-  if (M.special_unlocked && ToggleRow("HALLOWEEN PALETTE", &s->special_look))
+  // save has beaten it: hidden before that, and in a hack.
+  if (!hack && M.special_unlocked && ToggleRow("HALLOWEEN PALETTE", &s->special_look))
     Changed();
   // The menu while the game runs (touch only), instead of pausing it.
   if (ToggleRow("PLAY WITH MENU", &s->menu_while_playing))
@@ -501,6 +565,15 @@ static void PageGame(void) {
     MenuTheme_Select(s->menu_theme);
     Changed();
   }
+  // Another ROM (or game data) without a restart of the program: the ROM picker, opened
+  // after this pass (RomPicker). Picking one restarts the game; B or START goes back.
+  // Back from the picker, the cursor is on this row again (RomPicker).
+  if (M.rom_row_focus) {
+    M.rom_row_focus = false;
+    Menu_FocusNextRow();
+  }
+  if (Menu_RowOpen("CHANGE ROM", Main_RomSourceName(), kRowValueColor, "PICK"))
+    M.rom_pick = true;
   // Back to the title screen (the save files stay); then the game runs again. The SAVE
   // page's UNDO brings back the game from before the reset.
   if (ConfirmRow(kConfirm_Reset, "RESET GAME", "RESET: PRESS AGAIN", "PRESS AGAIN TO RESET")) {
@@ -599,9 +672,6 @@ static void PagePad(void) {
     Menu_ShowMessage("DEFAULT CONTROLS");
   }
 }
-
-static char g_slot_info[24];
-static int g_slot_info_for = -1;
 
 static void PageStates(void) {
   Settings *s = &g_settings;
@@ -708,25 +778,47 @@ static void PageDebug(void) {
   FixedRow(112, kHideY, 72, kHideH);
   if (ToggleRow("LIVE", &s->debug_live))
     Changed();
-  // C1: Old 3DS, audio's share of core 1 (a test, not saved: 50 at every start). Watch
-  // line 10's first S (starting the idle GPU) and the FPS, listen for crackling.
+  // C1: where audio is generated and, on an Old 3DS's core 1, audio's share of it (tests,
+  // not saved: at every start core 1 at 50 %, or smw.ini's [Sound] AudioCore). Watch line
+  // 4 (AUDIO, MAX, UND, Q), line 8's WAKE and SPC/DSP, line 10's first S (starting the idle
+  // GPU) and the FPS, listen for crackling. Right / A: 80 70 60 50 40 30 % on core 1, then
+  // MAIN (the main core above the game: the share goes back to 50, so only the core differs
+  // from the start), then 80 again; left the other way. A New 3DS (no share): C2 and MAIN.
+  // (No room in the footer for a row of its own: the 19 lines of stats fill the list area.)
   static const int kShares[] = { 80, 70, 60, 50, 40, 30 };
-  enum { kNumShares = sizeof(kShares) / sizeof(kShares[0]) };
-  int cur = Audio_GetCore1Limit(), at = 0;
+  enum { kNumShares = sizeof(kShares) / sizeof(kShares[0]), kAtMain = kNumShares,
+         kNumAt, kStartShare = 50 };
+  int core = Audio_GetCore(), cur = Audio_GetCore1Limit(), at = 0;
   for (int k = 0; k < kNumShares; k++)
     if (kShares[k] == cur)
       at = k;
-  char share[8] = "--";
-  if (cur)
+  bool on_main = core == 0;
+  if (on_main)
+    at = kAtMain;
+  char label[12] = "--", share[8] = "";
+  if (on_main)
+    snprintf(label, sizeof(label), "MAIN");
+  else if (core > 0)
+    snprintf(label, sizeof(label), "C%d", core);
+  if (core == 1 && cur)
     snprintf(share, sizeof(share), "%d%%", cur);
   FixedRow(188, kHideY, 64, kHideH);
-  e = Menu_RowChoice("C1", share, kRowValueColor, NULL);
-  if (e != kRow_None && cur) {
-    // Down (left) or up (right / A, wrapping) to the next share the system accepts.
-    for (int tries = 0; tries < kNumShares; tries++) {
-      at = (at + (e == kRow_Left ? kNumShares - 1 : 1)) % kNumShares;
-      if (Audio_SetCore1Limit(kShares[at]))
-        break;
+  e = Menu_RowChoice(label, share, kRowValueColor, NULL);
+  if (e != kRow_None && core >= 0) {
+    if (!cur) {  // C2 <-> MAIN
+      Audio_SetCoreChoice(on_main ? kAudioCore_Auto : kAudioCore_Main);
+    } else {
+      // Down (left) or up (right / A, wrapping) to the next one the system accepts.
+      for (int tries = 0; tries < kNumAt; tries++) {
+        at = (at + (e == kRow_Left ? kNumAt - 1 : 1)) % kNumAt;
+        if (at == kAtMain) {
+          Audio_SetCore1Limit(kStartShare);
+          if (Audio_SetCoreChoice(kAudioCore_Main))
+            break;
+        } else if (Audio_SetCore1Limit(kShares[at]) && (!on_main || Audio_SetCoreChoice(kAudioCore_Auto))) {
+          break;
+        }
+      }
     }
     M.redraw = true;
   }
@@ -736,6 +828,11 @@ static void PageDebug(void) {
 // on when it was hidden.
 static bool LiveStats(void) {
   return g_settings.debug_live;
+}
+
+bool Menu_StatsShown(void) {
+  bool menu_shown = M.state == kMenu_Open || M.state == kMenu_Live;
+  return (M.page == kPage_Debug && menu_shown) || (Bare() && LiveStats());
 }
 
 // While playing (menu hidden), the screen only lights up with text on black: a message
@@ -937,6 +1034,7 @@ static void FixFocus(void) {
 static void SwitchPage(int delta) {
   M.page = (M.page + delta + kPage_Count) % kPage_Count;
   M.focus = 0;
+  M.rom_row_focus = false;
   M.scroll = 0;
   M.list_rows = 0;
   M.confirm_frames = 0;
@@ -1331,6 +1429,10 @@ bool Menu_Update(uint32_t down, uint32_t held) {
       HandleButtons(down, held);  // (while assigning, the buttons are being captured)
     }
   }
+  if (M.luigi_pick)
+    LuigiPicker();
+  if (M.rom_pick)
+    RomPicker();
 
   bool lit = M.state != kMenu_Hidden || ScreenLitWhilePlaying();
   if (!lit) {
@@ -1389,7 +1491,7 @@ bool Menu_Update(uint32_t down, uint32_t held) {
         FooterMessage();
       M.drawing = false;
     }
-    if ((M.page == kPage_Debug && menu_shown) || (Bare() && LiveStats())) {  // the stats are on screen
+    if (Menu_StatsShown()) {
       for (int k = 0; k < kMenuDebugLines; k++) {
         int row = M.debug_next;
         M.debug_next = (M.debug_next + 1) % kMenuDebugLines;

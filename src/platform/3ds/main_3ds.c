@@ -14,13 +14,21 @@
 #include "assets/smw_assets.h"
 #include "snes/ppu.h"
 #include "snes/snes.h"
+#include "snes/cpu.h"
 #include "smw_rtl.h"
 #include "common_cpu_infra.h"
 #include "config.h"
 #include "util.h"
 #include "smw_spc_player.h"
+#include "smw_amk.h"
+#include "smw_amk_driver.h"
+#include "smw_uberasm.h"
+#include "smw_randomizer.h"
 
 #include "platform_3ds.h"
+#include "assets_rom.h"
+#include "assets_compile.h"
+#include "picker_3ds.h"
 #include "gpu_3ds.h"
 #include "ppu_fast.h"
 #include "gpu_ppu.h"
@@ -54,11 +62,20 @@ uint32 g_asset_sizes[kNumberOfAssets];
 // stacks, so give it room.
 u32 __stacksize__ = 256 * 1024;
 
+// The linear heap (GPU textures, vertices, framebuffers, audio): libctru's default is
+// 32 MB of an Old 3DS's 64, leaving the heap (the game data, a hack's conversion) ~25 MB.
+// The program uses ~8 MB of it at start and up to 8 MB more for the GPU renderer's layer
+// slots (gpu_ppu.c: 8 of up to 2 x 512 KB textures; ~11 MB seen in SMWCP1). 24 MB keeps a
+// margin over that and gives the heap 8 MB more (issue 20261207-210339). libctru takes the
+// rest of the application memory for the heap.
+u32 __ctru_linear_heap_size = 24 * 1024 * 1024;
+
 extern Snes *g_snes;
 extern Ppu *g_my_ppu;
 
 static bool g_gfx_ready;
 static bool g_menu_active;  // the menu owns the bottom screen (errors take it back)
+static bool g_picker_active;  // so does the ROM picker
 
 static void PrintVersion(void) {
   printf("SMW 3DS v%s (build %s)\n", g_smw3ds_version, g_smw3ds_git_rev);
@@ -85,6 +102,10 @@ void NORETURN Die(const char *error) {
   } else if (g_menu_active) {
     g_menu_active = false;
     Menu_Shutdown();
+    Ui_ReleaseScreen();
+    PrintVersion();
+  } else if (g_picker_active) {
+    g_picker_active = false;
     Ui_ReleaseScreen();
     PrintVersion();
   }
@@ -123,11 +144,14 @@ static bool VerifyAssetsFile(const uint8 *data, size_t length) {
   return true;
 }
 
-// The game data is inside the .3dsx / .cia (RomFS) when it was built with
-// tools/stage-sd.sh, else in the data folder on the SD card. The RomFS copy comes first:
-// it was built together with this program, while a file on the SD card may be left over
-// from an older version.
+// Where the game data comes from (R12): smw_assets.dat inside the .3dsx / .cia (RomFS,
+// builds made with tools/stage-sd.sh --with-rom), smw_assets.dat in the data folder, or the player's
+// ROM, converted on the console (assets_rom.c; a hack: AssetsFromHack). The source picked in the ROM picker (picker_3ds.c) is remembered in smw.ini
+// and loaded at the next start; until one is picked, the first one found, in that order
+// (as before the picker; the ROM then as smw.sfc / smw.smc in the data folder).
 static bool g_romfs_ready;
+static uint8 *g_assets_data;  // the loaded smw_assets.dat (g_asset_ptrs point into it)
+static size_t g_assets_size;
 
 static uint8 *ReadDataFile(const char *name, size_t *length) {
   char path[64];
@@ -136,59 +160,448 @@ static uint8 *ReadDataFile(const char *name, size_t *length) {
   return data ? data : ReadWholeFile(name, length);
 }
 
-static void LoadAssets(void) {
-  size_t length = 0;
-  uint8 *data = ReadDataFile("smw_assets.dat", &length);
-  if (!data)
-    Die("No game data: this build doesn't have it inside.\n"
-        "Build the game with tools/stage-sd.sh from your\n"
-        "own ROM, or put smw_assets.dat in " SMW3DS_DATA_DIR "\n"
-        "(see docs/SETUP.md).");
-  if (!VerifyAssetsFile(data, length))
-    Die("smw_assets.dat doesn't match this build.\n"
-        "Rebuild it with assets/restool.py from the same version.");
+static bool FileExists(const char *path) {
+  struct stat st;
+  return stat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
 
+// Takes `data` (malloc'd) as the game data. NULL, or why not (then it's freed and the
+// game data loaded before, if any, stays).
+static const char *UseAssets(uint8 *data, size_t length) {
+  if (!VerifyAssetsFile(data, length)) {
+    free(data);
+    return "this game data is from another version of the program.";
+  }
+  static const uint8 *ptrs[kNumberOfAssets];
+  static uint32 sizes[kNumberOfAssets];
   uint32 offset = 88 + kNumberOfAssets * 4 + *(uint32 *)(data + 84);
   for (size_t i = 0; i < kNumberOfAssets; i++) {
     uint32 size = *(uint32 *)(data + 88 + i * 4);
     offset = (offset + 3) & ~3;
-    if ((uint64)offset + size > length)
-      Die("smw_assets.dat is corrupt.");
-    g_asset_sizes[i] = size;
-    g_asset_ptrs[i] = data + offset;
+    if ((uint64)offset + size > length) {
+      free(data);
+      return "the game data is damaged.";
+    }
+    sizes[i] = size;
+    ptrs[i] = data + offset;
     offset += size;
+  }
+  memcpy(g_asset_ptrs, ptrs, sizeof(ptrs));
+  memcpy(g_asset_sizes, sizes, sizeof(sizes));
+  free(g_assets_data);
+  g_assets_data = data, g_assets_size = length;
+  return NULL;
+}
+
+// A whole file in memory (malloc'd), or NULL: *no_memory says whether for want of memory
+// (util.c's ReadWholeFile ends the program then: a ROM too big for what's free must only
+// be refused).
+static uint8 *ReadFileOrNull(const char *path, size_t *length, bool *no_memory) {
+  *no_memory = false;
+  FILE *f = fopen(path, "rb");
+  if (!f)
+    return NULL;
+  uint8 *data = NULL;
+  long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+  if (size >= 0 && fseek(f, 0, SEEK_SET) == 0) {
+    data = malloc((size_t)size + 1);
+    *no_memory = data == NULL;
+    if (data && fread(data, 1, (size_t)size, f) != (size_t)size) {
+      free(data);
+      data = NULL;
+    }
+  }
+  fclose(f);
+  if (data)
+    data[size] = 0, *length = (size_t)size;
+  return data;
+}
+
+// CHANGE ROM (Main_ChangeRom): before a hack is converted, the game data in use is freed,
+// and with it what was made from it for the running game (the padded ROM copies of
+// smw_amk.c / smw_uberasm.c): two 4 MB hacks' data and the converter's buffers didn't fit
+// in an Old 3DS's heap at once (issue 20261207-210339). The paused game can't go on with
+// the old data gone: if the new one doesn't load, the old one is loaded again and the game
+// restarts (with UNDO RESET, as after RESET GAME).
+static bool g_changing;       // Main_ChangeRom's picker is up
+static bool g_data_released;  // ...and it freed the game data in use
+static bool g_data_reloaded;  // ...which was loaded again after a failure (game restart due)
+static bool g_data_none;      // ...which didn't fit any more either: no game data loaded
+static bool g_quit_now;       // the main loop ends (no game data to go back to)
+
+static void ReleaseGameData(void) {
+  if (!g_changing || !g_assets_data)
+    return;
+  Amk_ReleaseRom();
+  Uber_ReleaseRom();
+  free(g_assets_data);
+  g_assets_data = NULL, g_assets_size = 0;
+  memset(g_asset_ptrs, 0, sizeof(g_asset_ptrs));
+  memset(g_asset_sizes, 0, sizeof(g_asset_sizes));
+  g_data_released = true;
+  Mem_Log("change: old data freed");
+}
+
+static const char *NoMemory(const char *what, size_t rom_size) {
+  static char msg[128];
+  snprintf(msg, sizeof(msg), "not enough memory to %s (%u KB free, the ROM is %u KB).", what,
+           (unsigned)(Mem_HeapFree() / 1024), (unsigned)(rom_size / 1024));
+  return msg;
+}
+
+static bool g_hack_converted;  // the last AssetsFromHack made the data (LoadSource)
+static char g_hack_note[64];   // its parts the converter left out (menu message), or ""
+
+static bool ReadFromMemory(void *ctx, uint32_t offset, uint8_t *buf, size_t n) {
+  const MemBlk *m = ctx;
+  if (offset > m->size || n > m->size - offset)
+    return false;
+  memcpy(buf, m->ptr + offset, n);
+  return true;
+}
+
+// A ROM hack (Phase 6 C; any size but the unmodified game's 512 KB: Lunar Magic expands
+// the ROM; or an SMW Randomizer ROM, 512 KB with its version and seed on the title
+// screen): converted here by the C version of compile_resources.py (assets_compile.c),
+// what `restool.py -f` makes on a PC, the ROM inside as kRom like restool's default (the
+// glitch fidelity reads it). Not kept on the SD card: the result (2.5-4.7 MB for the test
+// hacks) is bigger than the ROM, so reading it back would take longer than reading the
+// ROM, and the conversion itself is milliseconds.
+static const char *AssetsFromHack(const uint8 *rom, size_t rom_size) {
+  static char error[160];
+  size_t header = (rom_size & 0x7fff) == 0x200 ? 0x200 : 0;
+  MemBlk m = { rom + header, rom_size - header };
+  if (m.size < 0x80000)
+    return "too small for Super Mario World.";
+  PickerHackInfo hack;
+  bool lm = Picker_ReadHackInfo(ReadFromMemory, &m, m.size, &hack);
+  Picker_ReadRandomizer(ReadFromMemory, &m, &hack);
+  if (m.ptr[0x7FD5] == 0x23)
+    return "an SA-1 hack: its code runs on the SA-1 chip, which this port can't do.";
+  if (memcmp(m.ptr + 0x7FC0, "SUPER MARIOWORLD", 16) != 0 && !lm)
+    return "not Super Mario World.";
+  char err[256];
+  size_t length = 0;
+  AssetsCompileInfo info;
+  u64 start = osGetTime();
+  // Lenient: what the port can't read (a background, a level's animations) is left out
+  // instead of refusing the whole hack; LZ3 graphics are taken (written as LZ2).
+  ReleaseGameData();
+  Mem_Log("convert: before");
+  uint8 *data = AssetsCompile(rom, rom_size, true, true, &length, &info, err, sizeof(err));
+  Mem_Log("convert: %s (converter peak %u KB)", data ? "done" : "failed", (unsigned)(info.heap_peak / 1024));
+  if (!data) {
+    printf("Converting the hack failed: %s\n", err);
+    if (!strcmp(err, "out of memory"))
+      return NoMemory("convert it", rom_size);
+    // The converter's message, cut to fit the picker's box with "Can't use it: " before it.
+    if (strlen(err) > 100)
+      memcpy(err + 97, "...", 4);
+    snprintf(error, sizeof(error), "%s", err[0] ? err : "the hack's data can't be read.");
+    return error;
+  }
+  g_hack_converted = true;
+  // The menu shows what was left out once the game runs (two lines of 38 characters).
+  char parts[64] = "";
+  int n = 0;
+  if (info.skipped_levels)
+    n += snprintf(parts + n, sizeof(parts) - n, "%s%d LEVELS", n ? ", " : "", info.skipped_levels);
+  if (info.skipped_backgrounds && n < (int)sizeof(parts))
+    n += snprintf(parts + n, sizeof(parts) - n, "%s%d BACKGROUNDS", n ? ", " : "", info.skipped_backgrounds);
+  if (info.skipped_exanims && n < (int)sizeof(parts))
+    n += snprintf(parts + n, sizeof(parts) - n, "%s%d ANIMATIONS", n ? ", " : "", info.skipped_exanims);
+  if (parts[0])
+    snprintf(g_hack_note, sizeof(g_hack_note), "HACK: NOT READ: %s", parts);
+  if (hack.rando_seed[0])
+    printf("SMW Randomizer v%s ROM, seed %s\n", hack.rando_version, hack.rando_seed);
+  static const char *const kMusic[] = { "", ", AddmusicK in C", ", AddmusicK on the SPC700", ", own music" };
+  printf("Hack converted: %d ms, %u bytes, Lunar Magic %s%s%s%s%s, skipped: %d levels, %d bgs, %d exanims\n",
+         (int)(osGetTime() - start), (unsigned)length, hack.lm_version[0] ? hack.lm_version : "-",
+         hack.sprites ? ", custom sprites" : "", hack.uberasm ? ", UberASM" : "", kMusic[hack.music & 3],
+         info.lz3 ? ", LZ3" : "", info.skipped_levels, info.skipped_backgrounds, info.skipped_exanims);
+  return UseAssets(data, length);
+}
+
+static const char *AssetsFromRomPath(const char *path) {
+  size_t rom_size, length;
+  u64 start = osGetTime();
+  bool no_memory;
+  uint8 *rom = ReadFileOrNull(path, &rom_size, &no_memory);
+  if (!rom && no_memory && g_changing && g_assets_data) {
+    ReleaseGameData();  // (then the new data's turn: it fits where the old one was)
+    rom = ReadFileOrNull(path, &rom_size, &no_memory);
+  }
+  if (!rom) {
+    struct stat st;
+    return no_memory ? NoMemory("read it", stat(path, &st) == 0 ? (size_t)st.st_size : 0)
+                     : "the file can't be read.";
+  }
+  printf("Read %s: %u bytes, %d ms\n", path, (unsigned)rom_size, (int)(osGetTime() - start));
+  Mem_Log("load: ROM read (%u KB)", (unsigned)(rom_size / 1024));
+  size_t header = (rom_size & 0x7fff) == 0x200 ? 0x200 : 0;
+  // Hacks, and SMW Randomizer ROMs (USA-sized, but changed: the USA ROM's CRC refuses
+  // them; the converter takes them like a hack and smw_randomizer.c does their code).
+  if (rom_size - header != 0x80000 || Randomizer_Detect(rom + header, rom_size - header, NULL)) {
+    const char *error = AssetsFromHack(rom, rom_size);
+    free(rom);
+    return error;
+  }
+  const char *error = NULL;
+  start = osGetTime();
+  uint8 *data = AssetsFromRom(rom, rom_size, &length, &error);
+  free(rom);
+  if (!data)
+    return error;
+  printf("Game data from %s: %d ms\n", path, (int)(osGetTime() - start));
+  return UseAssets(data, length);
+}
+
+static PickerSource g_loaded_source = (PickerSource)-1;  // where the data in use came from
+static char g_loaded_path[sizeof(g_settings.rom)];      // the ROM file's, for kPickerSource_Rom
+
+static const char *LoadSourceNow(PickerSource source, const char *path) {
+  size_t length = 0;
+  uint8 *data;
+  switch (source) {
+  case kPickerSource_BuiltIn:
+    data = g_romfs_ready ? ReadWholeFile("romfs:/smw_assets.dat", &length) : NULL;
+    return data ? UseAssets(data, length) : "this program has no game data inside.";
+  case kPickerSource_DataFile:
+    data = ReadWholeFile("smw_assets.dat", &length);
+    return data ? UseAssets(data, length) : "there's no smw_assets.dat in the data folder.";
+  case kPickerSource_Rom:
+    return AssetsFromRomPath(path);
+  default:
+    return "not game data.";
   }
 }
 
+static bool g_loaded_hack;  // the data in use was converted from a hack
+
+static const char *LoadSource(PickerSource source, const char *path) {
+  g_hack_converted = false;
+  g_hack_note[0] = 0;
+  Mem_Log("load: start");
+  const char *error = LoadSourceNow(source, path);
+  Mem_Log("load: %s", error ? "refused" : "loaded");
+  if (error && g_data_released && !g_assets_data) {
+    // The data in use was freed for this one (ReleaseGameData): the one before again
+    // (it fit before; the game restarts with it when the picker closes, Main_ChangeRom).
+    static char why[256];
+    snprintf(why, sizeof(why), "%s The game before restarts when you go back.", error);
+    char path_before[sizeof(g_loaded_path)];
+    snprintf(path_before, sizeof(path_before), "%s", g_loaded_path);
+    bool hack = g_loaded_hack;
+    g_hack_converted = false;
+    const char *again = LoadSourceNow(g_loaded_source, path_before);
+    Mem_Log("load: the one before %s", again ? "refused" : "loaded again");
+    if (again) {
+      // (Its ROM was read and converted at start with less in use; now the game's own state
+      // takes ~1 MB more. Seen only with the heap cut far below a console's, memcap.txt.)
+      // No game data now: the picker stays up for another pick; leaving it ends the program.
+      snprintf(why, sizeof(why), "%s The game before doesn't fit now either: pick another (START: quit).", error);
+      g_loaded_hack = false;
+      g_data_reloaded = false;
+      g_data_none = true;
+      return why;
+    }
+    g_loaded_hack = hack;
+    g_data_released = false;
+    g_data_reloaded = true;
+    return why;
+  }
+  if (!error) {
+    g_data_none = false;
+    g_loaded_hack = g_hack_converted;
+    g_loaded_source = source;
+    snprintf(g_loaded_path, sizeof(g_loaded_path), "%s",
+             source == kPickerSource_BuiltIn ? "built-in" :
+             source == kPickerSource_DataFile ? "smw_assets.dat" : path);
+  }
+  return error;
+}
+
+// The save folder for the data just loaded (saves_3ds.c): the unmodified game's, or the
+// ROM's own, from the ROM inside the data (kRom). True if it changed.
+static bool UseSaveFolder(void) {
+  u64 start = osGetTime();
+  bool changed = Saves_UseData(kRom, kRom_SIZE, g_loaded_path, g_loaded_hack);
+  printf("Save folder chosen: %d ms\n", (int)(osGetTime() - start));
+  return changed;
+}
+
+const char *Main_RomSourceName(void) {
+  return g_loaded_source == kPickerSource_BuiltIn ? "BUILT-IN" :
+         g_loaded_source == kPickerSource_DataFile ? "DATA FILE" : "ROM FILE";
+}
+
+// FNV-1a over the game data (CHANGE ROM: is the new data the same as the old?).
+static uint64 DataHash(const uint8 *p, size_t n) {
+  uint64 h = 0xcbf29ce484222325ull ^ n;
+  for (size_t i = 0; i < n; i++)
+    h = (h ^ p[i]) * 0x100000001b3ull;
+  return h;
+}
+
+// The picked source, remembered in smw.ini for the next start.
+static void RememberSource(PickerSource picked, const char *path) {
+  snprintf(g_settings.rom, sizeof(g_settings.rom), "%s",
+           picked == kPickerSource_BuiltIn ? kSettingsRomBuiltIn :
+           picked == kPickerSource_DataFile ? kSettingsRomDataFile : path);
+  Settings_Changed();
+}
+
+static PickerSource SourceOfSetting(const char *rom) {
+  return !strcmp(rom, kSettingsRomBuiltIn) ? kPickerSource_BuiltIn :
+         !strcmp(rom, kSettingsRomDataFile) ? kPickerSource_DataFile : kPickerSource_Rom;
+}
+
+// Loads the game data: the remembered source, else the first one found, else (or with
+// `force_picker`) the ROM picker. False: the player quit in the picker.
+static bool LoadAssets(bool force_picker) {
+  bool has_builtin = g_romfs_ready && FileExists("romfs:/smw_assets.dat");
+  bool has_datafile = FileExists("smw_assets.dat");
+  const char *rom = g_settings.rom;
+  char why[256] = "";
+  if (!force_picker && rom[0]) {
+    PickerSource source = SourceOfSetting(rom);
+    const char *error = LoadSource(source, rom);
+    if (!error)
+      return true;
+    const char *name = strrchr(rom, '/');
+    snprintf(why, sizeof(why), "%s didn't load: %s",
+             source == kPickerSource_BuiltIn ? "The built-in game data" :
+             source == kPickerSource_DataFile ? "smw_assets.dat" : name ? name + 1 : rom, error);
+  } else if (!force_picker) {
+    // Not picked yet.
+    const char *error = NULL, *what = NULL;
+    if (has_builtin)
+      error = LoadSource(kPickerSource_BuiltIn, NULL), what = "The built-in game data";
+    else if (has_datafile)
+      error = LoadSource(kPickerSource_DataFile, NULL), what = "smw_assets.dat";
+    else if (FileExists("smw.sfc"))
+      error = LoadSource(kPickerSource_Rom, SMW3DS_DATA_DIR "/smw.sfc"), what = "smw.sfc";
+    else if (FileExists("smw.smc"))
+      error = LoadSource(kPickerSource_Rom, SMW3DS_DATA_DIR "/smw.smc"), what = "smw.smc";
+    else
+      what = NULL;
+    if (what && !error)
+      return true;
+    if (what)
+      snprintf(why, sizeof(why), "%s didn't load: %s", what, error);
+  }
+
+  PickerSource picked;
+  char path[sizeof(g_settings.rom)];
+  Ui_InitFallbackFont();
+  g_picker_active = true;
+  bool ok = Picker_Run(kPickerMode_Game, why[0] ? why : NULL, SourceOfSetting(rom) == kPickerSource_Rom && rom[0] ? rom : NULL,
+                       has_builtin, has_datafile, LoadSource, &picked, path, sizeof(path));
+  g_picker_active = false;
+  if (!ok)
+    return false;
+  RememberSource(picked, path);
+  Settings_SaveNow();  // (no writer thread yet: written now)
+  return true;
+}
+
+// The settings the game code reads (smw_rtl.h). A ROM hack plays as its own ROM (the
+// user, 2026-12-05: "Luigi turned off in rom hacks. Same with halloween palette."): its
+// own Luigi graphics, never the All-Stars art, and the Special World's passed look as on
+// the SNES (the option's "on"). The settings stay as they are, for the unmodified game.
+// Every frame, at start and after CHANGE ROM (the game's first frame with the new data).
+static void ApplyGameOptions(void) {
+  bool hack = Main_IsRomHack();
+  g_smw_special_look_option = g_settings.special_look || hack;
+  g_smw_luigi_allstars_option = g_settings.allstars_luigi && !hack;
+}
+
+// CHANGE ROM on the menu's GAME page (R12): the ROM picker over the paused game; the
+// picked source is loaded in place of the current game data (LoadSource: the old data
+// stays if it fails), and the game starts again from power-on with it, like a reset
+// (States_Restart). The RomFS is opened again while the picker is up (the built-in data).
+// True: another source was loaded.
+bool Main_ChangeRom(char *msg, size_t msg_size) {
+  msg[0] = 0;
+  Mem_Log("change: picker opens");
+  g_romfs_ready = R_SUCCEEDED(romfsInit());
+  bool has_builtin = g_romfs_ready && FileExists("romfs:/smw_assets.dat");
+  bool has_datafile = FileExists("smw_assets.dat");
+  const char *rom = g_settings.rom;
+  uint64 old_hash = DataHash(g_assets_data, g_assets_size);
+  PickerSource picked;
+  char path[sizeof(g_settings.rom)];
+  g_changing = true;
+  g_data_released = g_data_reloaded = g_data_none = false;
+  bool ok = Picker_Run(kPickerMode_Change,
+                       "The game restarts with the one you pick (save files stay). START: back to the menu.",
+                       SourceOfSetting(rom) == kPickerSource_Rom && rom[0] ? rom : NULL, has_builtin,
+                       has_datafile, LoadSource, &picked, path, sizeof(path));
+  g_changing = false;
+  if (!ok) {
+    if (g_romfs_ready)
+      romfsExit();
+    g_romfs_ready = false;
+    if (g_data_none) {  // nothing to go back to: the program ends (as quitting the picker at start)
+      g_quit_now = true;
+      return false;
+    }
+    // The data in use was loaded again after a failed load (LoadSource): the game from
+    // power-on with it, the one before on the SAVE page's UNDO RESET.
+    if (g_data_reloaded && !Video_Closing()) {
+      g_rtl_game_info->initialize();
+      States_Restart(true, msg, msg_size);
+      ApplyGameOptions();
+      snprintf(msg, msg_size, "COULDN'T LOAD THE OTHER ROM. GAME RESTARTED (SAVE PAGE: UNDO RESET)");
+      Mem_Log("change: restarted with the one before");
+      return true;
+    }
+    return false;
+  }
+  // The new data's save folder; another one (a hack, or back from one): its battery save
+  // in place of the old game's (none there yet: empty, as on a new cartridge), so the
+  // old game's files never show up in, or get written to, the other folder.
+  if (UseSaveFolder()) {
+    memset(g_sram, 0, g_sram_size);
+    RtlReadSram();
+  }
+  if (g_romfs_ready)
+    romfsExit();
+  g_romfs_ready = false;
+  RememberSource(picked, path);
+  // What the game takes from the data at start (upstream's initialize: the Lunar Magic
+  // flag; nothing else without a ROM), then the game from power-on. The same data again
+  // (the same ROM picked, or the USA ROM for the built-in data): the SAVE page's UNDO
+  // RESET still brings back the game from before; other data: no undo (the game's state
+  // doesn't fit other levels).
+  g_rtl_game_info->initialize();
+  bool same = DataHash(g_assets_data, g_assets_size) == old_hash;
+  States_Restart(same, msg, msg_size);
+  Mem_Log("change: restarted");
+  ApplyGameOptions();  // (a hack or not: the Luigi look and the Special World's)
+  if (g_hack_note[0] && strstr(msg, "RESTARTED"))
+    snprintf(msg, msg_size, "GAME RESTARTED. %s", g_hack_note);
+  return true;
+}
+
+bool Main_IsRomHack(void) {
+  return !Saves_IsUnmodifiedGame();  // the ROM inside the data isn't the unmodified game's
+}
+
 // Optional: Luigi's All-Stars graphics (assets/extract_luigi.py, format in its docstring).
-// Missing or unusable: Luigi is the original palette swap and nothing else changes.
+// The data folder's luigi_assets.dat first (the menu's LUIGI ROM writes that one, also in
+// a build with one inside), then the program's; neither: made from the All-Stars ROM if
+// the search finds it on the SD card (luigi_rom_3ds.c). Missing or unusable: Luigi is the
+// original palette swap and nothing else changes (the menu's LUIGI ROM can make it).
 static void LoadLuigiAssets(void) {
   size_t length = 0;
-  uint8 *data = ReadDataFile("luigi_assets.dat", &length);
+  uint8 *data = ReadWholeFile("luigi_assets.dat", &length);
+  if (!data && g_romfs_ready)
+    data = ReadWholeFile("romfs:/luigi_assets.dat", &length);
   if (!data)
-    return;
-  const uint8 *gfx = NULL, *info = NULL;
-  uint32 gfx_size = 0, info_size = 0;
-  if (length >= 16 && !memcmp(data, "SMWLUIGI", 8) && *(uint32 *)(data + 8) == 1) {
-    uint32 count = *(uint32 *)(data + 12);
-    size_t off = 16;
-    for (uint32 i = 0; i < count && off + 8 <= length; i++) {
-      uint32 size = *(uint32 *)(data + off + 4);
-      if (size > length - off - 8)
-        break;
-      if (!memcmp(data + off, "GFX ", 4))
-        gfx = data + off + 8, gfx_size = size;
-      else if (!memcmp(data + off, "INFO", 4))
-        info = data + off + 8, info_size = size;
-      off += 8 + ((size + 3) & ~3u);
-    }
-  }
-  if (!gfx || !info || info_size < 2 || gfx_size < 0x1000) {
+    data = LuigiRom_MakeAssets(&length);
+  if (data && !LuigiRom_Use(data, length))
     printf("luigi_assets.dat is not usable; Luigi keeps his original look.\n");
-    free(data);
-    return;
-  }
-  SmwLuigi_SetAllStarsData(gfx, gfx_size, info[0], (int8)info[1]);  // data stays loaded
 }
 
 MemBlk FindInAssetArray(int asset, int idx) {
@@ -446,11 +859,31 @@ static void PrintStats(FrameStats *s, bool is_new3ds, enum DisplayMode mode, boo
                  is_new3ds ? "NEW" : "OLD");
   Menu_DebugLine(1, "FPS %6.2f  SPEED %3.0f%%  MISSED %d", n * 1000.0 / window_ms,
                  s->logic_frames * 1000.0 / window_ms / kDisplayHz * 100.0, s->missed);
-  Menu_DebugLine(2, "GAME LOGIC   %6.2f MS", TicksToMs(s->logic) / s->logic_frames);
+  // (The SPC700 / DSP split of line 8, and an AddmusicK hack's 65816 routine per frame,
+  // which runs inside GAME LOGIC.)
+  uint32_t spc_block, dsp_block, drv_block, cpu65;
+  Audio_TakeApuSplit(&spc_block, &dsp_block, &drv_block, &cpu65);
+  if (g_amk_active)
+    Menu_DebugLine(2, "GAME LOGIC   %6.2f MS 65816 %.2f", TicksToMs(s->logic) / s->logic_frames,
+                   TicksToMs(cpu65) / s->logic_frames);
+  else
+    Menu_DebugLine(2, "GAME LOGIC   %6.2f MS", TicksToMs(s->logic) / s->logic_frames);
   Menu_DebugLine(3, "PPU RENDER   %6.2f MS", TicksToMs(s->ppu) / n);
   int core = Audio_GetCore();
-  Menu_DebugLine(4, "AUDIO        %6.2f MS (%s)", TicksToMs(audio) / n,
-                 !audio_ok ? "NO DSP FIRMWARE" : core >= 0 ? (core == 1 ? "CORE 1" : "CORE 2") : "MAIN CORE");
+  // Audio: the average per frame and the longest block (ms), the core, underruns since the
+  // start (the output ran dry: a crackle or gap) and the fewest blocks queued ahead / the
+  // queue's blocks (16.7 ms each). On the main core (MAIN) the times include nothing but
+  // the work (the thread outranks the game); on core 1 also the waits of its time share.
+  uint32_t audio_max, underruns, audio_wake;
+  int ahead;
+  Audio_TakeBlockStats(&audio_max, &ahead, &underruns, &audio_wake);
+  if (!audio_ok)
+    Menu_DebugLine(4, "AUDIO        %6.2f MS (NO DSP FIRMWARE)", TicksToMs(audio) / n);
+  else
+    Menu_DebugLine(4, "AUDIO %.2f MAX %.1f %s UND %u Q%d/%d", TicksToMs(audio) / n, TicksToMs(audio_max),
+                   core == 1 ? "CORE1" : core == 2 ? "CORE2" : "MAIN",
+                   (unsigned)underruns, ahead,
+                   Audio_GetBufferCount());
   // W: waiting for the previous frame's GPU drawing and the frame pacing (C3D_FrameBegin);
   // T: texture writes; E: starting the GPU early (3D: flush, split, queue run); P: the
   // pictures, bottom screen and frame end (Video_PresentGpu); the rest builds the layers'
@@ -458,11 +891,36 @@ static void PrintStats(FrameStats *s, bool is_new3ds, enum DisplayMode mode, boo
   Menu_DebugLine(5, "PRESENT %5.2f W%.1f T%.1f E%.1f P%.1f", TicksToMs(s->present) / n,
                  TicksToMs(s->present_wait) / n, TicksToMs(s->present_tex) / n,
                  TicksToMs(s->present_early) / n, TicksToMs(s->present_gpu) / n);
-  Menu_DebugLine(6, "BUSY MAX     %6.2f MS (BUDGET 16.7)", TicksToMs(s->busy_max));
+  // (Budget 16.7 ms.) LOCK WAIT: the game thread's longest wait for a lock the audio
+  // thread held (ms; only expected at a song change).
+  double lock_wait = TicksToMs(Audio_TakeGameLockWait());
+  Menu_DebugLine(6, "BUSY MAX     %6.2f MS LOCK WAIT %.1f", TicksToMs(s->busy_max), lock_wait);
   Menu_DebugLine(7, "GPU DRAWING  %6.2f MS, MAX %.2f", s->gpu_draw / n, s->gpu_draw_max);
-  Menu_DebugLine(8, "MENU DRAWING %6.2f MS MAX", Menu_TakeDrawMaxMs());
-  Menu_DebugLine(9, "RENDERER GPU %d%% CPU %d%% (%s)", s->gpu_frames * 100 / s->frames,
-                 100 - s->gpu_frames * 100 / s->frames, mode == kDisplayMode_Original ? "ORIGINAL" : mode == kDisplayMode_Stretched ? "STRETCHED" : "WIDE");
+  // MENU: the menu's longest drawing (ms). WAKE: the audio thread's longest wait for its
+  // core after ndsp asked for more (ms). SPC, DSP: the SPC700's and the DSP's work per
+  // 534-sample block (ms; sampled, without waits: the split of AUDIO's MAX on hardware;
+  // SPC - with the C sound player, which isn't timed).
+  double wake = TicksToMs(audio_wake);
+  char spc_text[8] = "-";
+  if (spc_block)
+    snprintf(spc_text, sizeof(spc_text), "%.2f", TicksToMs(spc_block));
+  // With an AddmusicK hack, C: its engine's work in C per block (smw_amk_driver.c; SPC is
+  // then only the ticks the SPC700 still runs: song uploads, unknown engines), in place
+  // of MENU; at the end which engine plays (1.0.8 etc.: that AddmusicK version in C; SPC700:
+  // an engine the C driver doesn't know; ?: not known yet; OFF: [Sound] AmkDriver = spc700).
+  if (g_amk_active)
+    Menu_DebugLine(8, wake < 100 ? "WAKE %.1f SPC %s C %.2f DSP %.2f %s" : "WAKE %.0f SPC %s C %.2f DSP %.2f %s",
+                   wake, spc_text, TicksToMs(drv_block), TicksToMs(dsp_block),
+                   g_amk_driver_mode ? AmkDrv_Status() : "OFF");
+  else
+    Menu_DebugLine(8, wake < 100 ? "MENU %.1f WAKE %.1f SPC %s DSP %.2f" : "MENU %.1f WAKE %.0f SPC %s DSP %.2f",
+                   Menu_TakeDrawMaxMs(), wake, spc_text, TicksToMs(dsp_block));
+  // APU: which compiled copy of the SPC700 + DSP code runs (AUTO: OS with an AddmusicK
+  // hack, else O3; [Sound] ApuCode).
+  static const char *const kApuCode[] = { "O3", "O2", "OS" };
+  Menu_DebugLine(9, "RENDERER GPU %d%% CPU %d%% %s APU %s", s->gpu_frames * 100 / s->frames,
+                 100 - s->gpu_frames * 100 / s->frames, mode == kDisplayMode_Original ? "ORIG" : mode == kDisplayMode_Stretched ? "STRETCH" : "WIDE",
+                 kApuCode[Audio_GetApuCode()]);
   // While the GPU renderer draws: E split into S (GPU started after the sprites / after
   // the left eye), L (left picture), B (bottom screen; U its UI upload), S (GPU started
   // after those), and C: the CPU time of building each eye's commands.
@@ -477,8 +935,8 @@ static void PrintStats(FrameStats *s, bool is_new3ds, enum DisplayMode mode, boo
   Menu_DebugLine(12, "BANDS %d SPRITES %d CALLS %d/FRAME", g_gpu_ppu_stats.bands,
                  g_gpu_ppu_stats.sprite_quads, s->frames ? g_gpu_draw_calls / s->frames : 0);
   g_gpu_draw_calls = 0;
-  Menu_DebugLine(13, "VRAM FREE %u KB  LINEAR FREE %u KB", (unsigned)(vramSpaceFree() / 1024),
-                 (unsigned)(linearSpaceFree() / 1024));
+  Menu_DebugLine(13, "FREE KB: HEAP %u LINEAR %u VRAM %u", (unsigned)(Mem_HeapFree() / 1024),
+                 (unsigned)(linearSpaceFree() / 1024), (unsigned)(vramSpaceFree() / 1024));
   char stereo[32];
   Stereo_Describe(stereo, sizeof(stereo));
   // GPU fill, K pixels per frame: all = sprites/mosaic + eyes' pictures + top screen +
@@ -528,7 +986,40 @@ static void PrintStats(FrameStats *s, bool is_new3ds, enum DisplayMode mode, boo
   if (log_to_file) {
     FILE *pf = fopen(SMW3DS_DATA_DIR "/profile.txt", "a");
     if (pf) {
-      fprintf(pf, "mode %02X", ram[0x100]);
+      if (g_amk_active)  // AddmusicK: which engine plays (smw_amk_driver.c), ticks in C / on the SPC700
+        fprintf(pf, "AMK=%s TC=%u TS=%u ", g_amk_driver_mode ? AmkDrv_Status() : "OFF",
+                (unsigned)g_amk_drv_stats.ticks_c, (unsigned)g_amk_drv_stats.ticks_emulated);
+      fprintf(pf, "mode %02X FPS=%.2f MISSED=%d AUDIO=%.2f MAX=%.2f UND=%u Q=%d/%d WAKE=%.1f SPC=%.2f C=%.2f DSP=%.2f A65=%.2f LOGIC=%.2f BUSYMAX=%.2f LOCKW=%.2f",
+              ram[0x100], n * 1000.0 / window_ms, s->missed, TicksToMs(audio) / n,
+              TicksToMs(audio_max), (unsigned)underruns, ahead, Audio_GetBufferCount(), wake,
+              TicksToMs(spc_block), TicksToMs(drv_block), TicksToMs(dsp_block), TicksToMs(cpu65) / s->logic_frames,
+              TicksToMs(s->logic) / s->logic_frames, TicksToMs(s->busy_max), lock_wait);
+      {  // a hack's UberASM / patched routines on the emulated 65816 (smw_uberasm.c)
+        extern uint32 g_uber_prof_ticks, g_uber_prof_steps;
+        static uint32 last_ticks, last_steps;
+        uint32 ticks = g_uber_prof_ticks - last_ticks, steps = g_uber_prof_steps - last_steps;
+        last_ticks = g_uber_prof_ticks, last_steps = g_uber_prof_steps;
+        fprintf(pf, " U65=%.3f UI=%u UNS=%.0f", TicksToMs(ticks) / s->logic_frames, steps / s->logic_frames,
+                steps ? TicksToMs(ticks) * 1e6 / steps : 0.0);
+        // the "no more sprite tile limits" patch's routine, decoded and run in C (not in U65)
+        extern uint32 g_uber_prof_oam_ticks, g_uber_prof_oam_steps;
+        static uint32 last_oam_ticks, last_oam_steps;
+        uint32 oticks = g_uber_prof_oam_ticks - last_oam_ticks, osteps = g_uber_prof_oam_steps - last_oam_steps;
+        last_oam_ticks = g_uber_prof_oam_ticks, last_oam_steps = g_uber_prof_oam_steps;
+        fprintf(pf, " UOAM=%.3f UOAMI=%u", TicksToMs(oticks) / s->logic_frames, osteps / s->logic_frames);
+        // Sprite Tool / PIXI custom sprites (smw_custom_sprites.c; part of U65 and UI)
+        extern uint32 g_uber_prof_cs_ticks, g_uber_prof_cs_steps;
+        static uint32 last_cs_ticks, last_cs_steps;
+        uint32 cticks = g_uber_prof_cs_ticks - last_cs_ticks, csteps = g_uber_prof_cs_steps - last_cs_steps;
+        last_cs_ticks = g_uber_prof_cs_ticks, last_cs_steps = g_uber_prof_cs_steps;
+        fprintf(pf, " UCS=%.3f UCSI=%u", TicksToMs(cticks) / s->logic_frames, csteps / s->logic_frames);
+        // a patch's code at the game's player/item/projectile places (smw_hack_sites.c; part of U65 and UI)
+        extern uint32 g_uber_prof_hs_ticks, g_uber_prof_hs_steps;
+        static uint32 last_hs_ticks, last_hs_steps;
+        uint32 hticks = g_uber_prof_hs_ticks - last_hs_ticks, hsteps = g_uber_prof_hs_steps - last_hs_steps;
+        last_hs_ticks = g_uber_prof_hs_ticks, last_hs_steps = g_uber_prof_hs_steps;
+        fprintf(pf, " UHS=%.3f UHSI=%u", TicksToMs(hticks) / s->logic_frames, hsteps / s->logic_frames);
+      }
       for (int i = 0; i < kPpuProf_Count; i++)
         fprintf(pf, " %s=%.2f", kStage[i], TicksToMs(g_ppu_fast_profile[i]) / n);
       fprintf(pf, " TILES/S=%d MAX=%d BANDS=%d\n", s->tiles, s->tiles_max, g_gpu_ppu_stats.bands);
@@ -594,6 +1085,31 @@ static void HandleHotkey(int hotkey) {
   Menu_Redraw();  // the STATES page shows the slot and its date
 }
 
+// smw.ini [Menu] TestPoke = N:ADDR=VAL,... (tests only, e.g. tools/emu-test.sh uberhack's
+// UBER_POKE): WRAM byte ADDR (hex) = VAL (hex) before the Nth game frame in a level (game
+// mode $14), e.g. 300:1426=1 a message box, 300:71=9 a death.
+static void TestPoke_BeforeFrame(uint8 *ram) {
+  static int level_frames;
+  if (ram[0x100] != 0x14)
+    return;
+  level_frames++;
+  for (const char *p = g_settings.test_poke; *p;) {
+    char *e;
+    long n = strtol(p, &e, 10);
+    if (*e != ':')
+      break;
+    unsigned long adr = strtoul(e + 1, &e, 16);
+    if (*e != '=')
+      break;
+    unsigned long val = strtoul(e + 1, &e, 16);
+    if (n == level_frames && adr < 0x20000)
+      ram[adr] = (uint8)val;
+    if (*e != ',')
+      break;
+    p = e + 1;
+  }
+}
+
 int main(int argc, char **argv) {
   (void)argc, (void)argv;
 
@@ -606,23 +1122,49 @@ int main(int argc, char **argv) {
   APT_CheckNew3DS(&is_new3ds);
   osSetSpeedupEnable(true);  // 804 MHz + L2 cache on New 3DS; no effect on Old 3DS
 
-  // The data folder holds smw.ini and saves/ (and smw_assets.dat for builds without the
+  // The data folder holds smw.ini and saves/ (saves_3ds.c: per ROM) (and smw_assets.dat for builds without the
   // game data inside). Made on the first start, so installing needs only the .3dsx/.cia.
   MkDir("sdmc:/3ds");
   MkDir(SMW3DS_DATA_DIR);
   if (chdir(SMW3DS_DATA_DIR) != 0)
     Die("Can't open or create the folder\n" SMW3DS_DATA_DIR " on the SD card.");
 
+  Mem_SimulateConsole();
+  Mem_Log("start");
   Audio_InitLock();
   InitConfigDefaults();
+  Settings_SetNew3ds(is_new3ds);
+  Settings_Load();   // smw.ini (with the ROM picked last)
+  g_uber_off = g_settings.uberasm_off;
+  g_cblk_off = g_settings.custom_blocks_off;
+  g_amk_c_off = g_settings.amk_c_off;
+#ifdef CPU_DECODE_CACHE
+  g_cpu_dc_off = g_settings.cpu_cache_off;
+#endif
+#ifdef SPC_DECODE_CACHE
+  g_spc_dc_off = g_settings.spc_cache_off;
+#endif
+#ifdef DMA_FAST
+  g_dma_fast_off = g_settings.dma_fast_off;
+#endif
+  // SELECT held while the game starts: the ROM picker, whatever was picked before.
+  hidScanInput();
+  bool force_picker = (hidKeysHeld() & KEY_SELECT) != 0;
+  if (!Video_Init())  // (the ROM picker draws with the GPU)
+    Die("Failed to initialise the GPU.");
   g_romfs_ready = R_SUCCEEDED(romfsInit());  // fails if this build has no RomFS
-  LoadAssets();
+  if (!LoadAssets(force_picker)) {
+    if (g_romfs_ready)
+      romfsExit();
+    Video_Shutdown();
+    gfxExit();
+    return 0;
+  }
+  UseSaveFolder();    // (before Luigi: no extraction for a hack)
   LoadLuigiAssets();
   if (g_romfs_ready)
     romfsExit();  // both files are read into memory and stay there
   Ui_Init();         // the menu font, from the assets
-  Settings_SetNew3ds(is_new3ds);
-  Settings_Load();   // smw.ini
   BgWrite_Init();
 
   // Always run only the C reimplementation. Passing no ROM puts the runtime in RM_MINE,
@@ -630,8 +1172,6 @@ int main(int argc, char **argv) {
   if (SnesInit(NULL, 0) == NULL)
     Die("Failed to initialise the game.");
 
-  if (!Video_Init())
-    Die("Failed to initialise the GPU.");
   bool gpu_ppu_ok = GpuPpu_Init();
   if (!gpu_ppu_ok)
     printf("GPU renderer unavailable, using the CPU renderer.\n");
@@ -642,9 +1182,11 @@ int main(int argc, char **argv) {
   g_spc_player->initialize(g_spc_player);
   g_ppu_fast_capture = true;  // record lines during the frame, draw at the end
 
-  MkDir("saves");
-  RtlReadSram();
+  RtlReadSram();  // from the save folder (UseSaveFolder made it)
 
+  Audio_SetCoreChoice(g_settings.audio_core);  // ([Sound] AudioCore, a test: AUTO by default)
+  g_amk_driver_mode = g_settings.amk_driver_c;  // ([Sound] AmkDriver, a test: C by default)
+  Audio_SetApuCode(g_settings.apu_code);        // ([Sound] ApuCode, a test: AUTO by default)
   bool audio_ok = Audio_Init();
 
   States_Init();
@@ -653,9 +1195,14 @@ int main(int argc, char **argv) {
   Audio_SetMix(g_settings.music_volume, g_settings.sfx_volume);
   Menu_Init();
   g_menu_active = true;
+  Watchdog_Start(g_snes->ram);
   if (!audio_ok)
     Menu_ShowMessage("NO SOUND: DSP FIRMWARE MISSING");
+  else if (g_hack_note[0])
+    Menu_ShowMessage(g_hack_note);
 
+  ApplyGameOptions();  // (before the first frame)
+  Mem_Log("game: first frame");
   FrameStats stats = { 0 };
   stats.window_start = svcGetSystemTick();
   bool quit = false;
@@ -691,6 +1238,11 @@ int main(int argc, char **argv) {
       if (Menu_Update(down, held))
         quit = true;
       Settings_Update();
+      // CHANGE ROM left no game data (Main_ChangeRom), or the program was closed while the
+      // ROM picker had the screen (its loop saw it): out now, before a frame or a wait for a
+      // vblank, which would never end (the GPU is the HOME Menu's).
+      if (g_quit_now || Video_Closing())
+        break;
       if (Menu_IsOpen()) {
         // Show display-mode changes on the paused picture (drawn again from the
         // captured frame by the CPU renderer; same pixels as the GPU one).
@@ -733,6 +1285,7 @@ int main(int argc, char **argv) {
       GpuPpu_SetWideTargets(false);
 
     uint64 logic_ticks = 0;
+    Watchdog_FrameBegin();
     for (int skipped = 0;; skipped++) {
       uint64 a = svcGetSystemTick();
 #ifdef SMW3DS_TEST_LEVEL
@@ -771,6 +1324,13 @@ int main(int argc, char **argv) {
       TestRide_BeforeFrame(g_snes->ram, SMW3DS_TEST_RIDE);
 #endif
       Cheats_BeforeFrame(g_snes->ram[0x100]);
+      if (g_settings.test_poke[0])
+        TestPoke_BeforeFrame(g_snes->ram);
+#ifdef SMW3DS_TEST_HANG
+      // An endless loop in game frame SMW3DS_TEST_HANG (the watchdog's test, emu-test.sh hang).
+      if (logic_frames == SMW3DS_TEST_HANG)
+        for (volatile int forever = 1; forever;) {}
+#endif
 #ifdef SMW3DS_TEST_FLY
       RtlRunFrame(TestFly_Input(g_snes->ram, joypad) | 1u << 30);
 #else
@@ -780,6 +1340,8 @@ int main(int argc, char **argv) {
       logic_ticks += b - a;
       logic_frames++;
       stats.logic_frames++;
+      if (logic_frames % 3600 == 0)
+        Mem_Log("game: minute %d", (int)(logic_frames / 3600));
       if (!audio_ok)
         Audio_PumpWithoutOutput();
       // Frames due so far; run more (undrawn) only if we're a whole frame behind.
@@ -789,6 +1351,7 @@ int main(int argc, char **argv) {
     }
     uint64 t1 = svcGetSystemTick();
     g_rtl_game_info->draw_ppu_frame();
+    Watchdog_FrameEnd();
 #ifdef PPU_FAST_PROFILE
     g_ppu_fast_profile[kPpuProf_DrawFrame] += svcGetSystemTick() - t1;
 #endif
@@ -914,8 +1477,15 @@ int main(int argc, char **argv) {
         w->o_input = t1 - t_body > logic_ticks ? t1 - t_body - logic_ticks : 0;
       }
     }
-    if (++stats.frames == 60)
+    if (++stats.frames == 60) {
       PrintStats(&stats, is_new3ds, mode, audio_ok);
+      // The audio work split (line 8) costs a little: only while it's on screen.
+#ifdef PPU_FAST_PROFILE
+      Audio_SetProfiling(true);
+#else
+      Audio_SetProfiling(Menu_StatsShown());
+#endif
+    }
 
     // Bottom screen and settings, after the frame is on its way.
     Menu_SetSpecialWorldUnlocked((g_snes->ram[0x1EA2 + 73] & 0x80) != 0);
@@ -958,9 +1528,8 @@ int main(int argc, char **argv) {
       MenuTheme_SetLevelEnd(mode == 0x14 && g_snes->ram[0x1493] != 0);
       MenuTheme_SetSkyFlash(g_snes->ram[0x190D] == 0);  // spra0_bowser_end_of_battle_flag
     }
-    g_smw_special_look_option = g_settings.special_look;
-    g_smw_luigi_allstars_option = g_settings.allstars_luigi;
-    if (Menu_Update(down, held))
+    ApplyGameOptions();
+    if (Menu_Update(down, held) || g_quit_now)
       quit = true;
     Settings_Update();
     if (Menu_IsOpen())
@@ -968,6 +1537,7 @@ int main(int argc, char **argv) {
     t_end_prev = svcGetSystemTick(), t3_prev = t3;
   }
 
+  Watchdog_Exiting();  // whatever hangs from here on, the program still ends
   Settings_SaveNow();
   BgWrite_Shutdown();  // finishes the files still being written
   Menu_Shutdown();

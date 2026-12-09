@@ -89,8 +89,9 @@ done
 # Yoshi swallows a Chargin' (91) or Clappin' (95) Chuck with power-up 0-3 (docs/CHEATS.md,
 # "Cloud and orb glitches, checked"). All but 91p1 and 95p2 jump through a bad handler
 # pointer, which the C code skips. What the SNES does there:
-# - 91p3 and 95p3 (orb) jump into ROM code that draws the swallowed sprite's tile for one
-#   more frame: exactly 1 mismatching frame (EXPECT=1), nothing lasting.
+# - 91p3 and 95p3 (orb) jump into ROM code that returns (a stunned sprite's ceiling hit, a
+#   para-Koopa's speed step): the C runs that code from there too (SprXXX_PowerUps_StrayHandler),
+#   0 mismatching frames.
 # - 91p0 (cloud), 91p2, 95p0, 95p1 jump into open bus or RAM; the SNES crashes there (snes9x,
 #   every setup tried; on a real SNES the cloud survives sometimes). Upstream's emulator
 #   can't follow that, so these run the C code alone (MINE=item box): it must give the
@@ -102,8 +103,7 @@ for s in 91 95; do
     drop="--press select:4000-4003"
     [ $s$p = 952 ] && drop=
     case $s$p in
-      911|952) how= ;;
-      913|953) how=EXPECT=1 ;;
+      911|952|913|953) how= ;;
       *) how=MINE=${EAT_BOX[$s$p]} drop= ;;  # check the box before anything drops it
     esac
     CASES[eat${s}p$p]="4600 --poke 3700:19=0$p --yoshi-swap $s $drop $how EAT"

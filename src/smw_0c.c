@@ -1,8 +1,10 @@
 #include "consts.h"
 #include "funcs.h"
 #include "smw_rtl.h"
+#include "smw_amk.h"
 #include "variables.h"
 #include "assets/smw_assets.h"
+#include "smw_randomizer.h"
 
 void (*kUnk_ca1de[5])(void) = {
     &sub_CA1ED,
@@ -197,7 +199,7 @@ void BufferCreditsBackgrounds() {  // 0c93dd
   blocks_screen_to_place_current_object = 0;
   UpdateCreditsBackground();
   InitializeCreditsEggPositions();
-  io_music_ch1 = 9;
+  io_music_ch1 = AMK_SONG(0xC9447, 9);
 }
 
 void BufferCreditsBackgrounds_0C944C(uint16 r13w, const uint8 *src) {  // 0c944c
@@ -331,7 +333,7 @@ void GameMode1B_EndingCinema_Sub() {  // 0c9f6a
 LABEL_11:
   player_xpos = 56;
   player_ypos = 143;
-  player_current_power_up = 1;
+  player_current_power_up = RANDO_BOSS(ending_powerup, 1);
   player_xspeed = 8;
   HandlePlayerPoseAndAnimationTimersDuringEnding();
   SetSprXYPos(0, 82, 143);
@@ -561,7 +563,7 @@ void GameMode1D_LoadYoshisHouse_InitializeYoshisHouseSceneRAM() {  // 0ca3c9
   sprites_cutscene_sprite_ypos_lo[1] = -97;
   timer_wait_before_message_window_size_change = -30;
   blocks_screen_to_place_current_object = -30;
-  io_music_ch1 = 10;
+  io_music_ch1 = AMK_SONG(0xCA40C, 10);
   uint8 v1 = 13;
   uint8 v2 = 6;
   do {
@@ -675,7 +677,7 @@ LABEL_5:
   sprites_cutscene_sprite_xpos_hi[2] = 0;
   sprites_cutscene_sprite_xpos_lo[2] = 0x80;
   sprites_cutscene_sprite_xspeed[2] = 0;
-  io_music_ch1 = 11;
+  io_music_ch1 = AMK_SONG(0xCA5C2, 11);
   ++l1_l2_scroll_spr_current_state[0];
 LABEL_6:
   YoshisWatchInExcitementDuringEnding_0CA4B6();
@@ -1045,7 +1047,7 @@ void InitializeEnemyRollcallLayerPositions() {  // 0cadf6
   uint8 v7 = counter_enemy_rollcall_screen;
   uint8 v6 = 2 * counter_enemy_rollcall_screen;
   LoadStripeImage();
-  if (SMW_SPECIAL_WORLD_LOOK()) {
+  if (SMW_SPECIAL_WORLD_LOOK(0x0CAE0E)) {
     const uint16 *r0w = kInitializeEnemyRollcallLayerPositions_SpecialWorldEnemyNamePtrs[counter_enemy_rollcall_screen];
     uint8 v0 = 0;
     uint8 v1 = stripe_image_upload;
@@ -1999,7 +2001,7 @@ void InitializeCastleDestructionTextTimers() {  // 0cd5c6
 void InitializeCastleDestructionTextTimers_DontIncrementCutsceneProcess() {  // 0cd5c9
   l1_l2_scroll_spr_current_state[1] = -1;
   HIBYTE(get_PointU16(l1_l2_scroll_spr_speed, 0)[1].y) = -48;
-  io_music_ch1 = 19;
+  io_music_ch1 = AMK_SONG(0xCD5D4, 19);
 }
 
 void DrawWoodHammer() {  // 0cd65b

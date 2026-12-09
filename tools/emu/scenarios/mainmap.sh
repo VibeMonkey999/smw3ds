@@ -13,8 +13,8 @@ scenario_args() {
   # cursor on its first row), down to GO TO, A: the list; up held to its top (BACK), down
   # to the favorite, A goes there (onto its tile; the map reloads), START closes the menu.
   # Then the menu again: L, R, down to SAVE GAME, A (saves file A with the player there);
-  # R R: the GAME page, down to RESET GAME (HALLOWEEN PALETTE is shown now: one row more
-  # than in "reset"), A A. Title screen: START, A (file A), A (MARIO GAME): the map from
+  # R R: the GAME page, down past CHANGE ROM to RESET GAME (HALLOWEEN PALETTE is shown
+  # now: one row more than in "reset"), A A. Title screen: START, A (file A), A (MARIO GAME): the map from
   # the save file.
   DOWN1=(); DOWN2=(); DOWNG=(); DOWN3=(); DOWN4=(); DOWN5=(); S=$((5 * LUIGI_ROWS))
   for i in $(seq 0 10); do DOWN1+=(--press down:$((2498 + i * 5))-$((2500 + i * 5))); done
@@ -24,8 +24,8 @@ scenario_args() {
   for i in $(seq 0 12); do DOWN3+=(--press down:$((G + 18 + i * 5))-$((G + 20 + i * 5))); done
   H=$((G + 400))  # save and reset
   for i in $(seq 0 13); do DOWN4+=(--press down:$((H + 18 + i * 5))-$((H + 20 + i * 5))); done
-  for i in $(seq 0 $((3 + LUIGI_ROWS))); do DOWN5+=(--press down:$((H + 114 + i * 5))-$((H + 116 + i * 5))); done
-  R=$((H + 160))  # the reset (at most 3640)
+  for i in $(seq 0 $((4 + LUIGI_ROWS))); do DOWN5+=(--press down:$((H + 114 + i * 5))-$((H + 116 + i * 5))); done
+  R=$((H + 166))  # the reset (at most 3651)
   # Shots: the last A is at R + 500 (at most 4140); the map is there ~100 frames later.
   ARGS=(--frames 4661 --shot "${SHOTS:-4560,4610,4660}"
         "${INTRO[@]:0:10}" --touch 160,120:2480-2482 --press l:2486-2488 --press l:2492-2494
@@ -41,7 +41,7 @@ scenario_args() {
         --touch 160,120:$H-$((H + 2)) --press l:$((H + 6))-$((H + 8)) --press r:$((H + 12))-$((H + 14))
         "${DOWN4[@]}" --press a:$((H + 90))-$((H + 92))
         --press r:$((H + 100))-$((H + 102)) --press r:$((H + 106))-$((H + 108))
-        "${DOWN5[@]}" --press a:$((H + 150))-$((H + 152)) --press a:$R-$((R + 2))
+        "${DOWN5[@]}" --press a:$((H + 156))-$((H + 158)) --press a:$R-$((R + 2))
         --press start:$((R + 300))-$((R + 304)) --press a:$((R + 420))-$((R + 424))
         --press a:$((R + 500))-$((R + 504)))
 }

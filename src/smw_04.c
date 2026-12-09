@@ -1,8 +1,44 @@
 #include "consts.h"
 #include "funcs.h"
 #include "smw_rtl.h"
+#include "smw_amk.h"
+#include "smw_randomizer.h"
 #include "variables.h"
 #include "assets/smw_assets.h"
+#ifdef SMW_LM_NEWER
+#include "lm_newer_ow.h"
+#endif
+#ifdef SMW_LM_OLD
+#include "lm_old.h"
+#endif
+#if defined(SMW_LM_OLD) || defined(SMW_UBERASM)
+#include "smw_uberasm.h"
+#endif
+#ifdef SMW_LM_OLD  // Lunar Magic's overworld ExAnimation calls the game's animations from
+                   // $04:80E6 or $04:8123, with its frame counter (lm_old.c)
+#define OW_ANIM_PART(n) LmOld_OwGameAnimPart(n)
+#define OW_ANIM_FRAMES() LmOld_OwGameAnimFrames()
+#else
+#define OW_ANIM_PART(n) ((counter_global_frames & 7) == 0)
+#define OW_ANIM_FRAMES() counter_global_frames
+#endif
+#ifdef SMW_LM_OLD
+// restool.py sets kLmFeature_DestroyTileAnims when the destroy tile table moved; Lunar Magic's
+// animation hooks ($04:E6C5, $04:EDDD...) may still be missing (lm_old.c).
+#define LM_DESTROY_TILE_ANIMS() LmOld_DestroyTileAnims()
+#else
+#define LM_DESTROY_TILE_ANIMS() HAS_LM_FEATURE(kLmFeature_DestroyTileAnims)
+#endif
+
+#ifdef SMW_FIX_UPSTREAM_BUGS
+// The overworld load's event loops (layer 1 $04:D858, layer 2 $04:DCA9): Lunar Magic makes
+// both `CMP #$78` (events 0-119) once the hack's overworld is saved, which also moves the
+// event tile tables (the layer 1 tile locations: 120 entries). Upstream's C loops 111 for
+// layer 1 in every hack (events 111-119 aren't redrawn) and 120 for layer 2 also in a hack
+// whose overworld wasn't saved (still the game's 111, e.g. a graphics-only hack).
+#define LM_OW_EVENT_COUNT \
+  (g_lunar_magic && kChangingLayer1OverworldTiles_Layer1TileLocation_SIZE >= 120 * 2 ? 120 : 111)
+#endif
 
 void (*kHandleCurrentOverworldProcess_PtrsLong04857D[13])(void) = {
     &OwProcess00_OverworldEntryInitialization,
@@ -172,6 +208,11 @@ static const uint16 kOwPrompt03_OverworldLifeExchanger_DATA_04F50F[2] = { 0xb87e
 static const uint8 kLoadOverworldSprites_UNK_04F672[3] = { 0x1, 0x40, 0x80,  };
 static const uint8 kOverworldLightningAndRandomCloudSpawning_DATA_04F6D0[8] = { 0x70, 0x7f, 0x78, 0x7f, 0x70, 0x7f, 0x78, 0x7f,  };
 static const uint16 kOverworldLightningAndRandomCloudSpawning_DATA_04F6D8[8] = { 0xfff0, 0x20, 0xc0, 0xfff0, 0xfff0, 0x80, 0xfff0, 0x0,  };
+#ifdef SMW_LM_NEWER  // a hack's `SBC #imm` for the table at $04:F78E (lm_newer_ow.c, chunk "GTAB")
+#define OW_CLOUD_X(x) LmNewer_OwCloudX(x)
+#else
+#define OW_CLOUD_X(x) (x)
+#endif
 static const uint16 kOverworldLightningAndRandomCloudSpawning_DATA_04F6E8[8] = { 0x70, 0x160, 0x158, 0xb0, 0x160, 0x160, 0x70, 0x160,  };
 const uint8 kOverworldLightningAndRandomCloudSpawning_DATA_04F6F8[8] = { 0x20, 0x58, 0x43, 0xcf, 0x18, 0x34, 0xa2, 0x5e,  };
 const uint8 kOverworldLightningAndRandomCloudSpawning_DATA_04F700[8] = { 0x7, 0x5, 0x6, 0x7, 0x4, 0x6, 0x7, 0x5,  };
@@ -214,6 +255,10 @@ static const uint16 kBitTable_Bank04[4] = { 0x8, 0x4, 0x2, 0x1,  };
 
 
 void OwTileAnimations_ShiftWaterTiles() {  // 048086
+#ifdef SMW_LM_OLD
+  if (LmOld_OwExanimLoad())
+    return;  // Lunar Magic's overworld ExAnimation (from it: the game's)
+#endif
   uint16 r3 = 0;
   uint16 r5 = 0;
   do {
@@ -241,7 +286,11 @@ void OwTileAnimations_0480B9(uint16 k, const uint8 *p0) {  // 0480b9
 }
 
 void OwTileAnimations() {  // 0480e0
-  if ((counter_global_frames & 7) == 0) {
+#ifdef SMW_LM_OLD
+  if (LmOld_OwExanimFrame())
+    return;  // Lunar Magic's overworld ExAnimation (from it: the game's)
+#endif
+  if (OW_ANIM_PART(1)) {
     for (uint8 i = 31; (i & 0x80) == 0; --i) {
       uint8 r0 = sprites_cutscene_sprite_table_0AF6[i];
       if ((i & 8) != 0) {
@@ -256,9 +305,9 @@ void OwTileAnimations() {  // 0480e0
       }
     }
   }
-  if ((counter_global_frames & 7) == 0)
+  if (OW_ANIM_PART(2))
     OwTileAnimations_048172(0x20);
-  if ((counter_global_frames & 7) == 0) {
+  if (OW_ANIM_PART(3)) {
     for (uint8 j = 31; (j & 0x80) == 0; --j)
       sprites_cutscene_sprite_sub_xpos[j + 4] =
           2 * sprites_cutscene_sprite_sub_xpos[j + 4] + __CFSHL__(sprites_cutscene_sprite_sub_xpos[j + 4], 1);
@@ -270,9 +319,9 @@ void OwTileAnimations() {  // 0480e0
     int16 v4 = 56;
     if (r11w < 0x20)
       v4 = 112;
-    int16 v5 = (uint16)(counter_global_frames & v4) >> 2;
+    int16 v5 = (uint16)(OW_ANIM_FRAMES() & v4) >> 2;
     if (v4 != 56)
-      v5 = (uint16)(counter_global_frames & v4) >> 3;
+      v5 = (uint16)(OW_ANIM_FRAMES() & v4) >> 3;
     const uint8 *p0 = g_ram + kOwTileAnimations_TileNumbers[(uint16)(r11w + v5) >> 1];
     OwTileAnimations_0480B9(r13w, p0);
     r13w += 32;
@@ -378,7 +427,7 @@ LABEL_52:
           goto LABEL_51;
         if (ow_active_earthquake_event == 0xFE) {
           io_sound_ch1 = 33;
-          io_music_ch1 = 8;
+          io_music_ch1 = AMK_SONG(0x483D2, 8);
         }
         if ((kOwEarthquakeFrameMask_048231[ow_active_earthquake_event >> 4] & counter_global_frames) == 0) {
           LOBYTE(mirror_current_layer1_xpos) = mirror_current_layer1_xpos ^ 1;
@@ -432,6 +481,10 @@ bool HandleOverworldStarPipeWarp_GetIndex() {  // 048509
       }
     }
   }
+#ifdef SMW_LM_OLD
+  if ((int16)result < 0 && (LmOld_Flags() & kLmOld_StarWarpFirst))
+    result = 0;  // Lunar Magic 2.21-2.40's hook: a tile without an entry warps by the first
+#endif
   if (g_lunar_magic) {
     if ((int16)result >= 0)
       ow_star_pipe_index = result >> 1;
@@ -686,13 +739,19 @@ void GameMode0C_LoadOverworld_048D91() {  // 048d91
     v1 = 10;
   LOBYTE(ow_players_animation[1]) = v1;
   GameMode0C_LoadOverworld_048E55();
-  if (!(misc_exit_level_action << 8) || (misc_exit_level_action & 0x80) != 0 || ow_level_number_lo != 24) {
+  if (!(misc_exit_level_action << 8) || (misc_exit_level_action & 0x80) != 0 ||
+      AMK_OW_SONG_AFTER_LEVEL(ow_level_number_lo, ow_level_number_lo != RANDO_BOSS(sgs_translevel, 24))) {
     if (misc_currently_active_boss_end_cutscene) {
       *(uint16 *)&misc_currently_active_boss_end_cutscene = yoshi_current_yoshi_color << 8;
       PointU16 *pt = get_PointU16(ow_players_pos, player_current_characterx4);
       uint16 r0w = pt->x >> 4;
       uint16 r2w = pt->y >> 4;
       uint16 r4w = CalculateOverworldPlayerPosition((uint8)player_current_characterx4 >> 2, r0w, r2w);
+#ifdef SMW_RANDOMIZER
+      if (RANDO_ON && g_rando_ow.always_bgm) {
+        // $04:8E2E BRA: the submap's music, whatever the level
+      } else
+#endif
       if ((ow_level_tile_settings[ow_level_number_of_each_tiletbl[r4w]] & 0x80) == 0) {
         uint16 v3 = 20;
         while (ow_level_number_lo != kOwLevelsForcedMusicChange_048D74[v3 >> 1]) {
@@ -702,7 +761,8 @@ void GameMode0C_LoadOverworld_048D91() {  // 048d91
         }
       }
     }
-    io_music_ch1 = kOwSubmapMusic_048D8A[ow_players_map[player_current_character]];
+    if (AMK_KEEP(0x48E44, 0x8D))  // AMK NOPs this
+      io_music_ch1 = AMK_SONG_TABLE(0x48D8A + ow_players_map[player_current_character], kOwSubmapMusic_048D8A[ow_players_map[player_current_character]]);
   }
 }
 
@@ -713,6 +773,9 @@ void GameMode0C_LoadOverworld_048E55() {  // 048e55
   uint16 r2w = pt->y;
   uint16 r4w = CalculateOverworldPlayerPosition((uint16)(4 * player_current_character) >> 2, r0w, r2w);
   if (HAS_LM_FEATURE(kLmFeature_LevelNamesPatch)) {
+#ifdef SMW_UBERASM
+    WORD(g_ram[4]) = r4w;  // as $04:9885 leaves it: a hack's level names code reads X = $04
+#endif
     LmHook_LevelNamesPatch(ow_level_number_of_each_tiletbl[r4w]);
   } else {
     UpdateLevelName(kLevelNames[(uint16)(2 * ow_level_number_of_each_tiletbl[r4w]) >> 1]);
@@ -754,6 +817,12 @@ void OwProcess00_OverworldEntryInitialization() {  // 048ef1
     uint16 r4w = CalculateOverworldPlayerPosition((uint8)player_current_characterx4 >> 2, r0w, r2w);
     if (flag_got_midpoint && misc_exit_level_action) {
       if ((misc_exit_level_action & 0x80) == 0) {
+#ifdef SMW_UBERASM
+        // A hack's code at STA $1EA2,x : INC $13D9 ($048F74: multiple midway points and the
+        // Retry System reset the beaten level's checkpoint): it stored both, then JML $048F7A.
+        if (Uber_Site(0x48F74, ow_level_number_of_each_tiletbl[r4w]) == 0x48F7A)
+          goto LABEL_11;
+#endif
         *(uint16 *)&ow_level_tile_settings[ow_level_number_of_each_tiletbl[r4w]] =
             *(uint16 *)&ow_level_tile_settings[ow_level_number_of_each_tiletbl[r4w]] & 0xFF3F | 0x80;
         ++*(uint16 *)&pointer_current_overworld_process;
@@ -781,6 +850,12 @@ void OwProcess02_HandleLevelBeaten() {  // 048f87
     }
   }
 
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON && g_rando_ow.save_mode != kRandoSaveOriginal) {
+    if (!Rando_OwIsSavePoint())  // fixSaveLocations
+      goto LABEL_10;
+  } else
+#endif
   while (a != kOwTriggerSaveTiles_048F7F[v0]) {
     if ((--v0 & 0x80) != 0)
       goto LABEL_10;
@@ -877,8 +952,11 @@ LABEL_15:;
     yoshi_current_yoshi_color = yoshi_carry_over_levels_flag;
     player_riding_yoshi_flag = yoshi_carry_over_levels_flag;
     player_current_item_box = players_item_box[player_current_character];
+#ifdef SMW_UBERASM  // a hack's code at LDA #$02 : STA $0DB1 (its health for the level)
+    HACK_SITE(0x491DB, &(HackRegs){ .a = player_current_item_box, .x = player_current_character, .y = (uint8)v2 });
+#endif
     timer_keep_game_mode_active = 2;
-    io_music_ch1 = 0x80;
+    io_music_ch1 = AMK_SONG(0x491E1, 0x80);
     ++misc_game_mode;
     return;
   }
@@ -921,7 +999,11 @@ LABEL_18:;
       }
       goto LABEL_63;
     }
+#ifdef SMW_RANDOMIZER
+    if ((uint8)ow_tile_player_is_standing_on != 0x82 && !(RANDO_ON && g_rando_ow.dev_roam)) {  // devmode: $04:9291
+#else
     if ((uint8)ow_tile_player_is_standing_on != 0x82) {
+#endif
 //      r6w = 0;
       v10 = ow_level_tile_settings[ow_level_number_of_each_tiletbl[r4w]] & (uint8)v10 & 0xF;
       if (!v10)
@@ -1089,6 +1171,9 @@ void OwProcess04_PlayerIsMoving() {  // 04945d
       uint16 r2w = pt->y;
       uint16 r4w = CalculateOverworldPlayerPosition(player_current_characterx4 >> 2, r0w, r2w);
       if (HAS_LM_FEATURE(kLmFeature_LevelNamesPatch)) {
+#ifdef SMW_UBERASM
+        WORD(g_ram[4]) = r4w;  // as $04:9885 leaves it: a hack's level names code reads X = $04
+#endif
         LmHook_LevelNamesPatch(ow_level_number_of_each_tiletbl[r4w]);
       } else {
         UpdateLevelName(kLevelNames[(uint16)(2 * ow_level_number_of_each_tiletbl[r4w]) >> 1]);
@@ -1177,6 +1262,9 @@ LABEL_42:
       }
       *(uint16 *)l1_l2_scroll_spr_timer = 1;
       if (ow_tile_player_is_standing_on != 95 && ow_tile_player_is_standing_on != 91 && ow_tile_player_is_standing_on != 130) {
+#ifdef SMW_RANDOMIZER
+        if (!Rando_SoundStore(0x4969F, true))  // pogyo: Yoshi's "ow" on another port
+#endif
         *(uint16 *)&io_sound_ch3 = 35;
       }
       if ((uint8)ow_tile_player_is_standing_on != 130) {
@@ -1290,12 +1378,19 @@ void OwProcess04_PlayerIsMoving_04983F() {  // 04983f
       v1 -= 2;
     } while ((v1 & 0x8000) == 0);
   }
+#ifdef SMW_AMK
+  Amk_OwMusic(0x49882);  // AMK: the submap's song after a walk or exit
+#endif
 }
 
 uint16 CalculateOverworldPlayerPosition(uint8 k, uint16 r0w, uint16 r2w) {  // 049885
   uint16 r4 = r0w & 0xF;
   r4 += 16 * (r0w & 0x10);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+  r4 += (uint8)(16 * r2w) + (r2w >> 12 & 1);  // $04:98A2: ADC adds the bit the 4th ASL shifted out (issue 20261208-105726)
+#else
   r4 += (uint8)(16 * r2w);
+#endif
   if ((r2w & 0x10) != 0)
     r4 += 512;
   if (ow_players_map[k])
@@ -1373,12 +1468,16 @@ void HandleOverworldPathExits_SetLayerPositions() {  // 049a93
   uint16 v0 = (uint8)player_current_characterx4 >> 2;
   int16 v1 = ow_currently_loaded_submap | (ow_players_map[v0 + 1] << 8);
   *(uint16 *)&ow_players_map[v0] = v1;
+  (void)AMK_TOOL_HOOK(0x49AA5, v1, v0);  // a music tool's: the bank of the submap's song
   if ((uint8)v1) {
     int v2 = (uint16)(4 * ((uint8)v1 - 1)) >> 1;
     mirror_current_layer1_xpos = kOwExitLayerPosition_049A0C[v2];
     mirror_current_layer2_xpos = mirror_current_layer1_xpos;
     mirror_current_layer1_ypos = kOwExitLayerPosition_049A0C[v2 + 1];
     mirror_current_layer2_ypos = mirror_current_layer1_ypos;
+#ifdef SMW_AMK
+    Amk_OwMusic(0x49AC2);
+#endif
   } else {
     OwProcess04_PlayerIsMoving_04983F();
   }
@@ -1433,6 +1532,9 @@ void OwProcess05_CheckPlayerSwitch() {  // 049d9a
 
 void OwProcess07_SwitchingPlayers() {  // 049dd1
   player_current_character ^= 1;
+#ifdef SMW_UBERASM
+  HACK_SITE(0x49DD6, &(HackRegs){ .a = player_current_character });  // a hack's code at STA $0DB3 : TAX (its player graphics)
+#endif
   player_current_coin_count = players_coins[player_current_character];
   player_current_life_count = players_lives[player_current_character];
   player_current_power_up = players_power_up[player_current_character];
@@ -1576,16 +1678,37 @@ void LoadOverworldLayer1AndEvents_04D7F2() {  // 04d7f2
   }
 
   uint8 r15 = 0;
+#ifdef SMW_FIX_UPSTREAM_BUGS
+  uint8 r15_end = LM_OW_EVENT_COUNT;  // Lunar Magic's $04:D858: 120
+#else
+  uint8 r15_end = 111;
+#endif
+#ifdef SMW_LM_OLD
+  r15_end = LmOld_EventCount(false, r15_end);  // Lunar Magic before 3.00: its $04:D858
+#endif
   do {
     LoadOverworldLayer1AndEvents_04DA49(r15);
     ++r15;
-  } while (r15 != 111);
+#ifdef SMW_RANDOMIZER
+  } while (r15 != (RANDO_ON ? g_rando_ow.event_max : r15_end));
+#else
+  } while (r15 != r15_end);
+#endif
 }
 
 void LoadOverworldLayer1AndEvents_04DA49(uint8 r15) {  // 04da49
+#ifdef SMW_RANDOMIZER
+  // devmode ($04:DA5C NOPs): every event's tiles
+  if ((RANDO_ON && g_rando_ow.dev_paths) || (kBitTable_DATA_04E44B[r15 & 7] & ow_event_flags[(uint8)(r15 & 0xF8) >> 3]) != 0) {
+#else
   if ((kBitTable_DATA_04E44B[r15 & 7] & ow_event_flags[(uint8)(r15 & 0xF8) >> 3]) != 0) {
+#endif
     uint8 *p4 = g_ram + 0xc800;
+#ifdef SMW_RANDOMIZER
+    uint16 v0 = RANDO_ON ? Rando_OwEventTileLoc(r15) : kChangingLayer1OverworldTiles_Layer1TileLocation[r15];
+#else
     uint16 v0 = kChangingLayer1OverworldTiles_Layer1TileLocation[r15];
+#endif
     uint16 v1 = 21;
     uint8 v2 = p4[v0];
     while (v2 != kChangingLayer1OverworldTiles_TilesThatChange[v1]) {
@@ -1594,11 +1717,19 @@ void LoadOverworldLayer1AndEvents_04DA49(uint8 r15) {  // 04da49
     }
     uint8 v3 = kChangingLayer1OverworldTiles_TilesToBecome[v1];
     p4[v0] = v3;
+#ifdef SMW_LM_OLD
+    // Lunar Magic 2.01-2.21: the event hook, but still the game's double write ($04:DA98 BNE)
+    if (!HAS_LM_FEATURE(kLmFeature_EventStuff) || (LmOld_Flags() & kLmOld_EventDoubleTile)) {
+#else
     if (!HAS_LM_FEATURE(kLmFeature_EventStuff)) {
+#endif
       if (v1 == 21)
         p4[v0 + 1] = v3;
     }
 LABEL_8:
+#ifdef SMW_RANDOMIZER
+    if (!(RANDO_ON && g_rando_ow.dev_paths))  // devmode: $04:DA9F NOPs
+#endif
     CheckIfDestroyTileEventIsActive(r15);
     pointer_overworld_event_process = 0;
     OwEventProcess07_SilentEventsAndEndOfEvent_Entry2(r15, true);
@@ -1696,8 +1827,9 @@ void SubmapSwitchProcess07_EndSubmapSwitch() {  // 04dbcf
   ow_submap_switch_process = 0;
   pointer_current_overworld_process = 4;
   uint8 v0 = (uint8)player_current_characterx4 >> 2;
-  if (!flag_two_player_game || flag_change_submap_music_on_player_switch || ow_players_map[v0] != ow_players_map[v0 ^ 1]) {
-    io_music_ch1 = kOwSubmapMusic_048D8A[ow_players_map[v0]];
+  if (!AMK_KEEP(0x4DBDD, 0xAD) ||  // AMK branches over the 2-player test
+      !flag_two_player_game || flag_change_submap_music_on_player_switch || ow_players_map[v0] != ow_players_map[v0 ^ 1]) {
+    io_music_ch1 = AMK_SONG(0x4DBC8 + ow_players_map[v0], AMK_SONG_TABLE(0x4DBC8 + ow_players_map[v0], kOwSubmapMusic_048D8A[ow_players_map[v0]]));  // the ROM reads its copy
     flag_change_submap_music_on_player_switch = 0;
   }
 }
@@ -1712,7 +1844,11 @@ void LoadOverworldLayer1AndEvents() {  // 04dc09
   do
     t = LoadOverworldLayer1AndEvents_InitializedOverworldLayer1Tilemap(t, v1);
   while (t != 432);
+#ifdef SMW_LM_NEWER
+  uint16 r0w = LmNewer_OwMap16Base();  // a Lunar Magic 3.40+ hack's moved Map16 (lm_newer_ow.c)
+#else
   uint16 r0w = 0xd000;
+#endif
   for (uint16 i = 0; i != 0x400; i += 2) {
     pointer_map16_tiles[i >> 1] = r0w;
     r0w += 8;
@@ -1728,7 +1864,14 @@ void LoadOverworldLayer2AndEventsTilemaps_Sub() {  // 04dc6a
   LoadOverworldLayer2AndEventsTilemaps_04DD40();
   BufferOverworldLayer2Tilemap(0, 0, 0x4000, kLoadOverworldLayer2AndEventsTilemaps_OverworldLayer2Tilemap);
   BufferOverworldLayer2Tilemap(1, 0, 0x4000, kLoadOverworldLayer2AndEventsTilemaps_OverworldLayer2Tilemap_Prop);
+#ifdef SMW_FIX_UPSTREAM_BUGS
+  uint8 r15 = 0, r15_end = LM_OW_EVENT_COUNT;  // Lunar Magic's $04:DCA9
+#else
   uint8 r15 = 0, r15_end = g_lunar_magic ? 120 : 111;
+#endif
+#ifdef SMW_LM_OLD
+  r15_end = LmOld_EventCount(true, r15_end);  // Lunar Magic 1.43: 119 ($04:DCA9)
+#endif
   do {
     // lm hook moved into function
     LoadOverworldLayer2AndEventsTilemaps_04E453(r15);
@@ -1784,14 +1927,33 @@ void LoadOverworldLayer2AndEventsTilemaps_04DD57(uint16 k, uint16 j, const uint8
 }
 
 void LoadOverworldLayer2AndEventsTilemaps_04E453(uint8 r15) {  // 04e453
+#ifdef SMW_RANDOMIZER
+  // devmode ($04:E460 BRA): every event's tiles
+  if ((RANDO_ON && g_rando_ow.dev_paths) || (kBitTable_DATA_04E44B[r15 & 7] & ow_event_flags[r15 >> 3]) != 0) {
+#else
   if ((kBitTable_DATA_04E44B[r15 & 7] & ow_event_flags[r15 >> 3]) != 0) {
+#endif
     int v0 = (uint8)(2 * r15) >> 1;
     ow_starting_event_tile = kLayer2EventData_Ptrs_04E359[v0];
     for (ow_final_event_tile = kLayer2EventData_Ptrs_04E359[v0 + 1]; ow_starting_event_tile != ow_final_event_tile; ++ow_starting_event_tile) {
       BufferEventTileToLayer2Tilemap();
+#ifdef SMW_LM_OLD
+      // Lunar Magic 2.01-2.21: no event hook in this loop ($04:DCA5); 2.30+ and 3.x: below
+      if (HAS_LM_FEATURE(kLmFeature_EventStuff) &&
+          !(LmOld_Flags() & kLmOld_EventNoLayer2Hook) && !LmHook_EventCallerCheck())
+#elif defined(SMW_FIX_UPSTREAM_BUGS)
+      if (HAS_LM_FEATURE(kLmFeature_EventStuff) && !LmHook_EventCallerCheck())  // 3.x: below
+#else
       if (HAS_LM_FEATURE(kLmFeature_EventStuff))
+#endif
         LmHook_EventStuff(r15, false);
     }
+#if defined(SMW_LM_OLD) || defined(SMW_FIX_UPSTREAM_BUGS)
+    // Lunar Magic 2.30+ and 3.x: $04:DCA5's hook, once per event that happened, after its
+    // layer 2 tiles (also when it has none); upstream's C calls it per layer 2 tile, above
+    if (HAS_LM_FEATURE(kLmFeature_EventStuff) && LmHook_EventCallerCheck())
+      LmHook_EventStuff(r15, false);
+#endif
   }
 }
 
@@ -1853,8 +2015,13 @@ void OwProcess01_ActivateEvents() {  // 04e570
 void OwEventProcess00_CheckIfEventShouldRun() {  // 04e5ee
   if (misc_exit_level_action == 2)
     ++ow_current_event_number;
+#ifdef SMW_RANDOMIZER
+  if (!counter_enemy_rollcall_screen || ow_current_event_number == 0xFF || (RANDO_ON && g_rando_ow.dev_paths) ||
+      ((kBitTable_DATA_04E44B[ow_current_event_number & 7] & ow_event_flags[ow_current_event_number >> 3]) != 0)) {
+#else
   if (!counter_enemy_rollcall_screen || ow_current_event_number == 0xFF ||
       ((kBitTable_DATA_04E44B[ow_current_event_number & 7] & ow_event_flags[ow_current_event_number >> 3]) != 0)) {
+#endif
     for (int8 i = 7; i >= 0; --i) {
       if (kOwTriggerSaveTiles_048F7F[i] == (uint8)ow_tile_player_is_standing_on) {  // merged tables
         ++pointer_current_overworld_process;
@@ -1878,9 +2045,42 @@ void OwEventProcess00_CheckIfEventShouldRun() {  // 04e5ee
   }
 }
 
+#ifdef SMW_GLITCH_FIDELITY
+// The destroy-tile event search: `$04:E679 LDX #$17 : CMP $04E5D6,x` looks at 24 entries of the
+// 16-byte trigger table, the last 8 the ROM bytes after it (events $58, $59, $5D, $63, $77, $79,
+// $7E, $80 in the unmodified game); upstream's C looked at the 16 ("bug fix"). A match there
+// stores $13D1 = 16-23 and reads its Map16 position past the 16 words at $04:E5B6 (the trigger
+// table's own bytes): with no destroy tile there it gives up as for no match. So only $13D1
+// differed (TASes 2307M, 4144M; hacks' overworlds too). These read on in the ROM as its code does,
+// at the addresses its instructions name (a hack's moved table; Lunar Magic sizes it), and keep
+// upstream's search where the ROM's code isn't the game's (or there's no ROM in the data).
+static uint32 DestroyTileRomTable(uint32 at, uint8 opcode, uint32 dflt) {  // a long ,x operand
+  return SmwRomByte(at) == opcode ? SmwRomByte(at + 1) | SmwRomByte(at + 2) << 8 | SmwRomByte(at + 3) << 16 : dflt;
+}
+static uint8 DestroyTileTrigger(uint8 i) {
+  return i < kOwDestruction_TriggerEvent_04E5D6_SIZE ? kOwDestruction_TriggerEvent_04E5D6[i] :
+      SmwRomByte(DestroyTileRomTable(0x4E67B, 0xDF, 0x4E5D6) + i);
+}
+static uint16 DestroyTileWord(const uint16 *t, uint32 size, uint8 i, uint32 at, uint32 dflt) {
+  return i < size / 2 ? t[i] : SmwRomWord(DestroyTileRomTable(at, 0xBF, dflt) + 2 * i);
+}
+#define DESTROY_TILE_POS(i) DestroyTileWord(kCheckIfDestroyTileEventIsActive_DATA_04E5B6, \
+    kCheckIfDestroyTileEventIsActive_DATA_04E5B6_SIZE, i, 0x4E69B, 0x4E5B6)
+#define DESTROY_TILE_VRAM(i) DestroyTileWord(kOwEventProcess01_DestroyTileAnimation_DATA_04E587, \
+    kOwEventProcess01_DestroyTileAnimation_DATA_04E587_SIZE, i, 0x4EEC8, 0x4E587)
+#else
+#define DESTROY_TILE_POS(i) kCheckIfDestroyTileEventIsActive_DATA_04E5B6[i]
+#define DESTROY_TILE_VRAM(i) kOwEventProcess01_DestroyTileAnimation_DATA_04E587[i]
+#endif
+
 uint16 CheckIfDestroyTileEventIsActive(uint8 a) {  // 04e677
+#ifdef SMW_GLITCH_FIDELITY
+  uint8 v1 = SmwRomByte(0x4E679) == 0xA2 ? SmwRomByte(0x4E67A) : kOwDestruction_TriggerEvent_04E5D6_SIZE - 1;
+  while (a != DestroyTileTrigger(v1)) {
+#else
   uint8 v1 = kOwDestruction_TriggerEvent_04E5D6_SIZE - 1; // bug fix
   while (a != kOwDestruction_TriggerEvent_04E5D6[v1]) {
+#endif
     if ((--v1 & 0x80) != 0) {
 LABEL_4:
       pointer_overworld_event_process = 2;
@@ -1889,7 +2089,7 @@ LABEL_4:
   }
   ow_destroy_tile_event_vramindex = v1;
   uint8 *p = blocks_map16_table_lo;
-  uint16 v2 = kCheckIfDestroyTileEventIsActive_DATA_04E5B6[v1];
+  uint16 v2 = DESTROY_TILE_POS(v1);
   uint16 v3 = 4;
   uint8 v4 = p[v2];
   while (v4 != kOwDestruction_TileToIdx_04E5A7[v3]) {
@@ -1899,7 +2099,11 @@ LABEL_4:
   ow_destroy_tile_event_tile_index = v3;
   if ((int16)(v3 - 3) >= 0) {
     p[v2] = kOwDestruction_TopTile_04E5AC[v3];
-    v2 = HAS_LM_FEATURE(kLmFeature_DestroyTileAnims) ? LmHook_RemapDestroyTile(v2) : v2 + 16;
+    v2 = LM_DESTROY_TILE_ANIMS() ? LmHook_RemapDestroyTile(v2) : v2 + 16;
+#ifdef SMW_RANDOMIZER
+    if (RANDO_ON && g_rando_ow.castle_crush)  // $04:E6C5 JSR $A235
+      v2 = Rando_OwCastleRow(v2 - 16);
+#endif
   }
   p[v2] = kOwDestruction_BottomTile_04E5B1[v3];
   return v2;
@@ -2257,7 +2461,11 @@ PointU8 GetXAndYDispOfCurrentEventTileSprite() {  // 04ec67
 
 void OwEventProcess05_GetLayer1Tile() {  // 04ec78
   uint16 v0 = 21;
+#ifdef SMW_RANDOMIZER
+  uint16 tt = RANDO_ON ? Rando_OwEventTileLoc(ow_current_event_number) : kChangingLayer1OverworldTiles_Layer1TileLocation[ow_current_event_number];
+#else
   uint16 tt = kChangingLayer1OverworldTiles_Layer1TileLocation[ow_current_event_number];
+#endif
   uint8 v1 = g_ram[0xc800 + tt];
   while (v1 != kChangingLayer1OverworldTiles_TilesThatChange[v0]) {
     if ((--v0 & 0x8000) != 0) {
@@ -2274,7 +2482,11 @@ void OwEventProcess05_GetLayer1Tile() {  // 04ec78
 
 void OwEventProcess01_DestroyTileAnimation_04ED83() {  // 04ed83
   uint16 v0 = 21;
+#ifdef SMW_RANDOMIZER
+  uint8 v1 = g_ram[0xc800 + (RANDO_ON ? Rando_OwEventTileLoc(ow_current_event_number) : kChangingLayer1OverworldTiles_Layer1TileLocation[ow_current_event_number])];
+#else
   uint8 v1 = g_ram[0xc800 + kChangingLayer1OverworldTiles_Layer1TileLocation[ow_current_event_number]];
+#endif
   do {
     if (v1 == kChangingLayer1OverworldTiles_TilesThatChange[v0])
       break;
@@ -2282,16 +2494,26 @@ void OwEventProcess01_DestroyTileAnimation_04ED83() {  // 04ed83
   } while (v0);
 //  r14w = v0;
   int v2 = ow_current_event_number;
+#ifdef SMW_RANDOMIZER
+  uint16 r0w = RANDO_ON ? Rando_OwEventTileVram(v2) : kOwEventProcess01_DestroyTileAnimation_DATA_04D93D[v2];
+  uint16 k = RANDO_ON ? Rando_OwEventTileLoc(v2) : kChangingLayer1OverworldTiles_Layer1TileLocation[v2];
+#else
   uint16 r0w = kOwEventProcess01_DestroyTileAnimation_DATA_04D93D[v2];
 
   uint16 k = kChangingLayer1OverworldTiles_Layer1TileLocation[v2];
+#endif
   blocks_map16_table_lo[k] = kChangingLayer1OverworldTiles_TilesToBecome[v0];
 
   const uint8 *p;
-  if (HAS_LM_FEATURE(kLmFeature_DestroyTileAnims))
+  if (LM_DESTROY_TILE_ANIMS())
     p = LmHook_DestroyTileAnimation3(k);
   else
+#ifdef SMW_LM_OLD
+    // Lunar Magic before 3.00: the hack's $04:ECD3 (chunk "LOOW")
+    p = (LmOld_Ow() ? LmOld_Ow()->tile_gfx : kOverworldEventProcess01_DestroyTileAnimation_DATA_04ECD3) + 8 * v0;
+#else
     p = kOverworldEventProcess01_DestroyTileAnimation_DATA_04ECD3 + 8 * v0;
+#endif
       
   OwEventProcess01_DestroyTileAnimation_04EDE6(stripe_image_upload, r0w, p);
 }
@@ -2307,6 +2529,10 @@ void OwEventProcess01_DestroyTileAnimation_04EDE6(uint16 k, uint16 r0w, const ui
   *(uint16 *)&stripe_image_upload_data[k + 6] = *(uint16 *)(p + 4);
   *(uint16 *)&stripe_image_upload_data[k + 14] = *(uint16 *)(p + 6);
   *(uint16 *)&stripe_image_upload_data[k + 16] = 255;
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON && g_rando_ow.castle_crush_ee26)
+    return;  // $04:EE26: JSR $A235 lands on the STA $7F837B: TDC; STA $7F,s instead
+#endif
   stripe_image_upload = k + 16;
 }
 
@@ -2331,11 +2557,11 @@ void OwEventProcess04_FadeInLayer2Tile_04EE30() {  // 04ee30
 void OwEventProcess01_DestroyTileAnimation_04EEAA() {  // 04eeaa
   uint16 v2;
   const uint8 *p = kOverworldEventProcess01_DestroyTileAnimation_DATA_04EE7A + 8 * ow_destroy_tile_event_tile_index;
-  uint16 r0w = kOwEventProcess01_DestroyTileAnimation_DATA_04E587[ow_destroy_tile_event_vramindex];
+  uint16 r0w = DESTROY_TILE_VRAM(ow_destroy_tile_event_vramindex);
   uint16 r2 = 0;
 
-  if (HAS_LM_FEATURE(kLmFeature_DestroyTileAnims)) {
-    r2 = kCheckIfDestroyTileEventIsActive_DATA_04E5B6[ow_destroy_tile_event_vramindex];
+  if (LM_DESTROY_TILE_ANIMS()) {
+    r2 = DESTROY_TILE_POS(ow_destroy_tile_event_vramindex);
     p = LmHook_DestroyTileAnimation3(r2);
   }
 
@@ -2346,7 +2572,7 @@ void OwEventProcess01_DestroyTileAnimation_04EEAA() {  // 04eeaa
     v2 += 0x2000;
     *(uint16 *)&stripe_image_upload_data[v0 + 8] = v2;
     v2 = swap16(v2);
-    v2 = HAS_LM_FEATURE(kLmFeature_DestroyTileAnims) ? LmHook_DestroyTileAnimation2(v2) : v2 + 32;
+    v2 = LM_DESTROY_TILE_ANIMS() ? LmHook_DestroyTileAnimation2(v2) : v2 + 32;
     v2 = swap16(v2);
     r0w = v2;
     *(uint16 *)&stripe_image_upload_data[v0 + 2] = 768;
@@ -2355,19 +2581,35 @@ void OwEventProcess01_DestroyTileAnimation_04EEAA() {  // 04eeaa
     *(uint16 *)&stripe_image_upload_data[v0 + 12] = *(uint16 *)(p + 2);
     *(uint16 *)&stripe_image_upload_data[v0 + 6] = *(uint16 *)(p + 4);
     *(uint16 *)&stripe_image_upload_data[v0 + 14] = *(uint16 *)(p + 6);
+#ifdef SMW_RANDOMIZER
+    if (RANDO_ON && g_rando_ow.castle_crush)  // $04:EF22 JSR $A235 (on the stripe index)
+      v0 = Rando_OwCastleRow(v0) - 16;
+#endif
     v0 += 16;
-    if (HAS_LM_FEATURE(kLmFeature_DestroyTileAnims))
+    if (LM_DESTROY_TILE_ANIMS())
       p = LmHook_DestroyTileAnimation3(LmHook_RemapDestroyTile(r2));
   }
-  if (!HAS_LM_FEATURE(kLmFeature_DestroyTileAnims)) {
+  if (!LM_DESTROY_TILE_ANIMS()) {
     p = kOverworldEventProcess01_DestroyTileAnimation_DATA_04EE7A + 
       (sign16(ow_destroy_tile_event_tile_index - 2) ? 8 * ow_destroy_tile_event_tile_index : 40);
   }
   OwEventProcess01_DestroyTileAnimation_04EDE6(v0, r0w, p);
 }
 
+#ifdef SMW_LM_NEWER
+// The flying switch blocks' table: Lunar Magic moves it from $7E:B900 to $7F:C500 in most
+// hacks (chunk "GPAT", lm_newer_ow.c); its own overworld code uses $7E:B900.
+static uint8 *g_flying_blocks;
+#define FLYING_BLOCKS g_flying_blocks
+#else
+#define FLYING_BLOCKS blocks_layer2_tiles_lo
+#endif
+
 void DrawFlyingSwitchBlocks() {  // 04f290
   int16 v8;
+#ifdef SMW_LM_NEWER
+  g_flying_blocks = LmGamePatch(NULL) & kLmGamePatch_FlyingBlocksAt7FC500 ? g_ram + 0x1C500 : blocks_layer2_tiles_lo;
+#endif
 
   if (switch_block_event_ejection_counter < 0xC) {
     if (!switch_block_event_wait_counter) {
@@ -2377,15 +2619,15 @@ void DrawFlyingSwitchBlocks() {  // 04f290
         uint8 v0 = switch_block_event_blocks_thrown_ctr;
         do {
           uint8 *pt = (uint8 *)get_PointU16(ow_players_pos, player_current_characterx4);
-          blocks_layer2_tiles_lo[v0 + 120] = *pt;
-          blocks_layer2_tiles_lo[v0] = pt[1];
-          blocks_layer2_tiles_lo[v0 + 160] = pt[2];
-          blocks_layer2_tiles_lo[v0 + 40] = pt[3];
-          blocks_layer2_tiles_lo[v0 + 200] = 0;
-          blocks_layer2_tiles_lo[v0 + 80] = 0;
-          blocks_layer2_tiles_lo[v0 + 240] = kDrawFlyingSwitchBlocks_XSpeed[r0];
-          blocks_layer2_tiles_lo[v0 + 280] = kDrawFlyingSwitchBlocks_YSpeed[r0];
-          blocks_layer2_tiles_lo[v0++ + 320] = -48;
+          FLYING_BLOCKS[v0 + 120] = *pt;
+          FLYING_BLOCKS[v0] = pt[1];
+          FLYING_BLOCKS[v0 + 160] = pt[2];
+          FLYING_BLOCKS[v0 + 40] = pt[3];
+          FLYING_BLOCKS[v0 + 200] = 0;
+          FLYING_BLOCKS[v0 + 80] = 0;
+          FLYING_BLOCKS[v0 + 240] = kDrawFlyingSwitchBlocks_XSpeed[r0];
+          FLYING_BLOCKS[v0 + 280] = kDrawFlyingSwitchBlocks_YSpeed[r0];
+          FLYING_BLOCKS[v0++ + 320] = -48;
           --r0;
         } while ((r0 & 0x80) == 0);
         if (v0 >= 0x28) {
@@ -2407,12 +2649,12 @@ void DrawFlyingSwitchBlocks() {  // 04f290
       uint16 r0w = DrawFlyingSwitchBlocks_04F39C(v4, 0);
       uint16 r2w = DrawFlyingSwitchBlocks_04F39C(v4 + 40, 2);
       DrawFlyingSwitchBlocks_04F39C(v4 + 80, 4);
-      int8 v7 = blocks_layer2_tiles_lo[v4 + 320] + 1;
+      int8 v7 = FLYING_BLOCKS[v4 + 320] + 1;
       if (v7 >= 64)
         v7 = 64;
-      blocks_layer2_tiles_lo[v4 + 320] = v7;
-      HIBYTE(v8) = blocks_layer2_tiles_lo[v4 + 80];
-      LOBYTE(v8) = blocks_layer2_tiles_lo[v4 + 200];
+      FLYING_BLOCKS[v4 + 320] = v7;
+      HIBYTE(v8) = FLYING_BLOCKS[v4 + 80];
+      LOBYTE(v8) = FLYING_BLOCKS[v4 + 200];
       r2w += v8;
       if (!(WIDE_OW_X_OFF(r0w) | HIBYTE(r2w))) {
         uint8 v9 = r15;
@@ -2435,12 +2677,12 @@ void DrawFlyingSwitchBlocks() {  // 04f290
 }
 
 uint16 DrawFlyingSwitchBlocks_04F39C(uint8 k, uint8 j) {  // 04f39c
-  uint16 sub = blocks_layer2_tiles_lo[k + 360] + (uint8)(16 * blocks_layer2_tiles_lo[k + 240]);
-  blocks_layer2_tiles_lo[k + 360] = sub;
-  uint16 spd = ((int8)blocks_layer2_tiles_lo[k + 240] >> 4) + (sub >> 8);
-  uint16 pos = PAIR16(blocks_layer2_tiles_lo[k], blocks_layer2_tiles_lo[k + 120]) + spd;
-  blocks_layer2_tiles_lo[k + 120] = pos;
-  blocks_layer2_tiles_lo[k] = pos >> 8;
+  uint16 sub = FLYING_BLOCKS[k + 360] + (uint8)(16 * FLYING_BLOCKS[k + 240]);
+  FLYING_BLOCKS[k + 360] = sub;
+  uint16 spd = ((int8)FLYING_BLOCKS[k + 240] >> 4) + (sub >> 8);
+  uint16 pos = PAIR16(FLYING_BLOCKS[k], FLYING_BLOCKS[k + 120]) + spd;
+  FLYING_BLOCKS[k + 120] = pos;
+  FLYING_BLOCKS[k] = pos >> 8;
   return pos - *(uint16 *)((int8 *)&mirror_current_layer1_xpos + j) - 8;
 }
 
@@ -2585,6 +2827,20 @@ void LoadOverworldSprites() {  // 04f675
     --v1;
     --v0;
   } while ((v0 & 0x80) == 0);
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON && g_rando_ow.boo) {  // fixOverworldEvents: Boos in slots 10-15, $04:F6AF
+    for (uint8 i = g_rando_ow.spr_first; i < 0x10; ++i) {
+      owspr_table0e25[i] = 0;
+      owspr_zspeed[i] = kOWSpr09_Bowser_DATA_04FD22[0] - 1;
+      uint8 n = g_rando_ow.spr_prerun[i];
+      do {
+        misc_which_file_to_erase = i;
+        ProcessOverworldSprites(i);
+      } while (--n != 0);
+    }
+    return;
+  }
+#endif
   for (uint8 i = 13; i < 0x10; ++i) {
     owspr_table0e25[i] = 0;
     owspr_zspeed[i] = kOWSpr09_Bowser_DATA_04FD22[0] - 1;
@@ -2615,7 +2871,7 @@ void OverworldLightningAndRandomCloudSpawning() {  // 04f708
     v0 = kOverworldLightningAndRandomCloudSpawning_DATA_04F700[v1];
     palettes_lightning_flash_color_index = v0;
     timer_lightning_frame_duration = 8;
-    io_sound_ch3 = 24;
+    AMK_SFX(0x4F736, io_sound_ch3, 24);  // the thunder
   }
   if ((--timer_lightning_frame_duration & 0x80) != 0) {
     --palettes_lightning_flash_color_index;
@@ -2638,9 +2894,9 @@ LABEL_9:
       owspr_zpos_lo[i] = kOverworldLightningAndRandomCloudSpawning_DATA_04F6D0[v6 & 7];
       int v7 = (uint8)(2 * (v6 & 7)) >> 1;
 #ifdef SMW_WIDESCREEN
-      int16 v8 = SmwWide_OwCloudX((int16)kOverworldLightningAndRandomCloudSpawning_DATA_04F6D8[v7]) + mirror_current_layer1_xpos;
+      int16 v8 = SmwWide_OwCloudX(OW_CLOUD_X((int16)kOverworldLightningAndRandomCloudSpawning_DATA_04F6D8[v7])) + mirror_current_layer1_xpos;
 #else
-      int16 v8 = kOverworldLightningAndRandomCloudSpawning_DATA_04F6D8[v7] + mirror_current_layer1_xpos;
+      int16 v8 = OW_CLOUD_X(kOverworldLightningAndRandomCloudSpawning_DATA_04F6D8[v7]) + mirror_current_layer1_xpos;
 #endif
       owspr_xpos_lo[i] = v8;
       owspr_xpos_hi[i] = HIBYTE(v8);
@@ -2675,7 +2931,11 @@ LABEL_9:
   sprites_starting_oamindex_for_overworld_sprites = 48;
   ow_enter_level_flag = 0;
   for (uint8 k = 15; (k & 0x80) == 0; --k) {
+#ifdef SMW_RANDOMIZER
+    if (k < (RANDO_ON ? g_rando_ow.spr_timer_end : 0xD) && owspr_table0e25[k])
+#else
     if (k < 0xD && owspr_table0e25[k])
+#endif
       --owspr_table0e25[k];
     if (k < 5) {
       misc_which_file_to_erase = *(&sprites_overworld_cloud_sync_table + k);
@@ -2926,6 +3186,10 @@ void OWSpr05_Cloud_04FB7B(uint16 a, uint8 cr, PointU16 pt) {  // 04fb7b
 void OWSpr06_KoopaKid(uint8 k) {  // 04fb98
   uint16 v5;
   uint8 v1;
+#ifdef SMW_UBERASM
+  if (HACK_SITE(0x4FB98, &(HackRegs){ .x = k }))  // a hack's code at LDA $0DF5,x : BNE (and the rest)
+    return;
+#endif
 
   if (!owspr_table0df5[k]) {
     if ((uint8)(ow_tile_player_is_standing_on - 73) >= 3)
@@ -3057,6 +3321,12 @@ void OWSpr0A_Boo(uint8 k) {  // 04fd70
   UpdateOverworldSpritePosition(k);
   GetOverworldSpriteOnScreenPosition(k);
   PointU16 pt = GetOverworldSpriteOnScreenPosition(k);
+#ifdef SMW_RANDOMIZER
+  if (RANDO_ON && g_rando_ow.boo) {
+    Rando_OwBoo(k, pt);
+    return;
+  }
+#endif
   if (ow_players_map[player_current_character]) {
     if (k == 15 && (ow_event_flags[5] & 0x12) == 0)
       HIBYTE(pt.y) = 15;

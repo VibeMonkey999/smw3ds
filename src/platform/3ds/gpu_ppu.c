@@ -23,7 +23,10 @@
 //    texture and blended on top where the stencil says so.
 //  - Brightness is applied per band at the end.
 //
-// Anything not handled (mode 7, windows, mosaic, palette changes mid-frame, ...) makes
+//  - Colors that change mid-frame (a ROM hack's status bar with its own colors, set by its
+//    IRQ): two sets of BG colors per frame, the layers of the other set's bands drawn from
+//    their own textures (LayerSlot.alt), decoded with that set's colors.
+// Anything not handled (mode 7, windows, mosaic, more palette changes mid-frame, ...) makes
 // GpuPpu_Prepare return false, and the frame is drawn by the CPU renderer instead.
 // Colors can differ from the CPU renderer by rounding (8-bit vs 5-bit math).
 #include <3ds.h>
@@ -111,17 +114,26 @@ static inline uint16 *TexBlock(C3D_Tex *tex, int w_tiles, int h_tiles, int tx, i
 static uint32 g_frame_no = 1;
 static uint16 g_vram_shadow[0x8000];
 static uint32 g_vram_mod[0x8000 / 8];  // per 8-word block (one 2bpp tile / half a 4bpp)
-static uint16 g_cgram_shadow[256];
-static uint32 g_pal_mod[64];           // per group of 4 colors
-// The same per BG palette, without its color 0 (transparent in tiles, and color 0 of
-// palette 0 is the backdrop, which effects like the disco-ball room's light change):
-// palettes of 16 colors (4-bit tiles) and of 4 (2-bit tiles).
-static uint32 g_pal16_mod[16], g_pal4_mod[64];
-static uint16 g_pal5551[256];          // CGRAM as GPU colors (alpha set)
-// The same with each palette's color 0 transparent (0), for decoding tiles without a test
-// per pixel: 4-bit tiles (palettes of 16 colors) and 2-bit ones (palettes of 4, BG3).
-// 32 bits each, so a lookup is one load with a scaled index.
-static uint32 g_pal4_z[256], g_pal2_z[32];
+// A set of colors (the frame's, and a second one for bands with other colors mid-frame:
+// g_pal_ctx[1], used by layer slots with alt set).
+typedef struct PalCtx {
+  uint16 cgram_shadow[256];
+  uint32 pal_mod[64];           // per group of 4 colors
+  // The same per BG palette, without its color 0 (transparent in tiles, and color 0 of
+  // palette 0 is the backdrop, which effects like the disco-ball room's light change):
+  // palettes of 16 colors (4-bit tiles) and of 4 (2-bit tiles).
+  uint32 pal16_mod[16], pal4_mod[64];
+  uint16 pal5551[256];          // CGRAM as GPU colors (alpha set)
+  // The same with each palette's color 0 transparent (0), for decoding tiles without a test
+  // per pixel: 4-bit tiles (palettes of 16 colors) and 2-bit ones (palettes of 4, BG3).
+  // 32 bits each, so a lookup is one load with a scaled index.
+  uint32 pal4_z[256], pal2_z[32];
+  bool valid;
+} PalCtx;
+static PalCtx g_pal_ctx[2];
+#define g_pal_mod (g_pal_ctx[0].pal_mod)
+#define g_pal5551 (g_pal_ctx[0].pal5551)
+#define g_pal4_z (g_pal_ctx[0].pal4_z)
 static bool g_shadows_valid;
 
 // Blocks that changed in the latest diff (frame g_changed_frame); -1 count = too many.
@@ -163,7 +175,27 @@ static void CheckUnmarkedVramWrites(const uint32 *vram) {
 }
 #endif
 
-static void DiffVramAndCgram(const Ppu *ppu) {
+static void DiffCgram(PalCtx *pc, const uint16 *cgram) {
+  for (int i = 0; i < 256; i++) {
+    uint16 c = cgram[i];
+    if (c != pc->cgram_shadow[i] || !pc->valid) {
+      pc->cgram_shadow[i] = c;
+      pc->pal_mod[i >> 2] = g_frame_no;
+      if (i & 15)
+        pc->pal16_mod[i >> 4] = g_frame_no;
+      if (i & 3)
+        pc->pal4_mod[i >> 2] = g_frame_no;
+      pc->pal5551[i] = (c & 0x1f) << 11 | (c >> 5 & 0x1f) << 6 | (c >> 10 & 0x1f) << 1 | 1;
+      pc->pal4_z[i] = (i & 15) ? pc->pal5551[i] : 0;
+      if (i < 32)
+        pc->pal2_z[i] = (i & 3) ? pc->pal5551[i] : 0;
+    }
+  }
+  pc->valid = true;
+}
+
+// cgram: the frame's colors; alt: the second set's (NULL: none this frame).
+static void DiffVramAndCgram(const Ppu *ppu, const uint16 *cgram, const uint16 *alt) {
   _Static_assert(offsetof(Ppu, vram) % 4 == 0, "VRAM is compared as 32-bit words");
   const uint32 *vram = (const uint32 *)ppu->vram;
   g_num_changed = g_shadows_valid ? 0 : -1;
@@ -195,21 +227,9 @@ static void DiffVramAndCgram(const Ppu *ppu) {
     DiffBlock(vram, b);
 #endif
   g_changed_frame = g_frame_no;
-  for (int i = 0; i < 256; i++) {
-    uint16 c = ppu->cgram[i];
-    if (c != g_cgram_shadow[i] || !g_shadows_valid) {
-      g_cgram_shadow[i] = c;
-      g_pal_mod[i >> 2] = g_frame_no;
-      if (i & 15)
-        g_pal16_mod[i >> 4] = g_frame_no;
-      if (i & 3)
-        g_pal4_mod[i >> 2] = g_frame_no;
-      g_pal5551[i] = (c & 0x1f) << 11 | (c >> 5 & 0x1f) << 6 | (c >> 10 & 0x1f) << 1 | 1;
-      g_pal4_z[i] = (i & 15) ? g_pal5551[i] : 0;
-      if (i < 32)
-        g_pal2_z[i] = (i & 3) ? g_pal5551[i] : 0;
-    }
-  }
+  DiffCgram(&g_pal_ctx[0], cgram);
+  if (alt)
+    DiffCgram(&g_pal_ctx[1], alt);
   g_shadows_valid = true;
 }
 
@@ -224,7 +244,8 @@ enum { kTileValid = 0x80, kTileStale = 0x40 };
 
 typedef struct LayerSlot {
   bool allocated;
-  uint32 key;          // tilemap address, size, tile data address, bpp
+  uint32 key;          // tilemap address, size, tile data address, bpp, alt
+  bool alt;            // decoded with the second set of colors (g_pal_ctx[1])
   uint32 last_used;    // frame number
   int w_tiles, h_tiles;
   int tilemap_adr, tile_adr, bpp;
@@ -252,8 +273,8 @@ typedef struct LayerSlot {
 
 static LayerSlot g_slots[kMaxSlots];
 
-static uint32 LayerKey(int tilemap_adr, bool wider, bool higher, int tile_adr, int bpp) {
-  return tilemap_adr | wider | higher << 1 | (uint32)tile_adr << 16 | (bpp == 4) << 2;
+static uint32 LayerKey(int tilemap_adr, bool wider, bool higher, int tile_adr, int bpp, bool alt) {
+  return tilemap_adr | wider | higher << 1 | (uint32)tile_adr << 16 | (bpp == 4) << 2 | alt << 3;
 }
 
 static LayerSlot *FindSlot(uint32 key) {
@@ -285,8 +306,8 @@ static bool TexInitCpuWritten(C3D_Tex *tex, int w, int h, GPU_TEXCOLOR fmt) {
 }
 
 
-static LayerSlot *GetSlot(int tilemap_adr, bool wider, bool higher, int tile_adr, int bpp) {
-  uint32 key = LayerKey(tilemap_adr, wider, higher, tile_adr, bpp);
+static LayerSlot *GetSlot(int tilemap_adr, bool wider, bool higher, int tile_adr, int bpp, bool alt) {
+  uint32 key = LayerKey(tilemap_adr, wider, higher, tile_adr, bpp, alt);
   LayerSlot *s = FindSlot(key);
   if (s) {
     s->last_used = g_frame_no;
@@ -328,6 +349,7 @@ static LayerSlot *GetSlot(int tilemap_adr, bool wider, bool higher, int tile_adr
   victim->key = key;
   victim->w_tiles = w, victim->h_tiles = h;
   victim->tilemap_adr = tilemap_adr, victim->tile_adr = tile_adr, victim->bpp = bpp;
+  victim->alt = alt;
   victim->last_used = g_frame_no;
   // Nothing decoded yet. Visible tiles are decoded right away, the rest a few hundred
   // per frame (decoding a whole 64x64 tilemap at once took ~50 ms on an Old 3DS).
@@ -454,7 +476,8 @@ static void DecodeBgTile(LayerSlot *s, const Ppu *ppu, int tx, int ty, uint16 en
   // into the texture are slow on hardware (each one goes to memory on its own).
   uint32 blk64[32];
   const uint32 *src = blk64;
-  uint32 key = (entry & 0xdfff) | (s->bpp == 4) << 13 | (uint32)s->tile_adr << 16;
+  const PalCtx *pc = &g_pal_ctx[s->alt];
+  uint32 key = (entry & 0xdfff) | (s->bpp == 4) << 13 | (uint32)s->tile_adr << 16 | (uint32)s->alt << 31;
   uint32 h = (key * 0x9e3779b1u) >> 24;
   bool hit = g_decoded[h].gen == g_decoded_gen && g_decoded[h].key == key;
   uint32 any;
@@ -469,8 +492,8 @@ static void DecodeBgTile(LayerSlot *s, const Ppu *ppu, int tx, int ty, uint16 en
     int pal = (entry >> 10 & 7) * (s->bpp == 4 ? 16 : 4);
     int base = s->tile_adr + (entry & 0x3ff) * words;
     bool hflip = entry & 0x4000, vflip = entry & 0x8000;
-    any = s->bpp == 4 ? DecodeTile(blk64, ppu->vram, base, 4, hflip, vflip, &g_pal4_z[pal])
-                      : DecodeTile(blk64, ppu->vram, base, 2, hflip, vflip, &g_pal2_z[pal]);
+    any = s->bpp == 4 ? DecodeTile(blk64, ppu->vram, base, 4, hflip, vflip, &pc->pal4_z[pal])
+                      : DecodeTile(blk64, ppu->vram, base, 2, hflip, vflip, &pc->pal2_z[pal]);
     g_decoded[h].key = key, g_decoded[h].gen = g_decoded_gen, g_decoded[h].blk = NULL;
   }
   // A block known to be blank (decoded before, no pixels) needn't be written again.
@@ -535,8 +558,9 @@ static void UpdateSlot(LayerSlot *s, const Ppu *ppu) {
   num_dirty = 0;
   bool any_map = full;
   if (!full) {
+    const PalCtx *pc = &g_pal_ctx[s->alt];
     for (int p = 0; p < 8; p++)
-      if ((s->bpp == 4 ? g_pal16_mod[p] : g_pal4_mod[p]) > since)
+      if ((s->bpp == 4 ? pc->pal16_mod[p] : pc->pal4_mod[p]) > since)
         pal_dirty |= 1 << p;
     if (since + 1 == g_frame_no && g_changed_frame == g_frame_no && g_num_changed >= 0) {
       // Usual case: updated last frame, so this frame's list of changed blocks says it all.
@@ -1022,6 +1046,7 @@ typedef struct Band {
   int8 dx[kStereo_Classes];
   uint8 cue[kStereo_Classes];  // each class's depth cue level (SetDepthCues; 0: none)
   uint8 back_k, fixed_k; // depth cues: the backdrop's and the fixed color's dimming (255: none)
+  bool alt;              // the second set of colors (its layers' slots are alt ones where they differ)
   bool hud;              // widescreen: BG3 is drawn in pieces in these rows (SmwWide_Layer3Pieces)
   uint8 piece_set;       // ... which change from one piece_set to the next (bands aren't merged across)
   int m7_step;           // mode 7: |(A, C)| of the matrix (256 = the layer at its normal size)
@@ -1913,7 +1938,7 @@ static bool SameButColorWindow(const Band *a, const Band *b) {
       a->bg3prio != b->bg3prio || a->math_on != b->math_on || a->use_sub != b->use_sub ||
       a->half != b->half || a->subtract != b->subtract || a->math_layers != b->math_layers ||
       a->fixed != b->fixed || a->mosaic_n != b->mosaic_n || a->mosaic_layers != b->mosaic_layers ||
-      a->hud != b->hud || a->piece_set != b->piece_set || a->m7_step != b->m7_step)
+      a->hud != b->hud || a->piece_set != b->piece_set || a->m7_step != b->m7_step || a->alt != b->alt)
     return false;
   for (int l = 0; l < 3; l++)
     if (a->hscroll[l] != b->hscroll[l] || a->vscroll[l] != b->vscroll[l])
@@ -1947,6 +1972,50 @@ static void MergeColorWindowBands(void) {
   g_num_bands = n;
 }
 
+// Colors during the frame: the backdrop may change from line to line (each band has its
+// own); the others may switch between two sets (a ROM hack's status bar with its own
+// colors, set by its IRQ: Mario is Missing's bottom HUD, JUMP½'s layouts), as long as the
+// sprites' (128-255) stay. The set most lines have is the frame's; g_line_alt marks the
+// lines with the other (g_alt_cgram), whose layers are drawn from slots decoded with it
+// where that set differs in the colors the layer's tiles use (2-bit: 0-31, 4-bit: 0-127).
+static uint8 g_line_alt[kScreenH + 1];
+static const uint16 *g_alt_cgram;
+static bool g_alt_diff2, g_alt_diff4;
+
+static bool SplitPalettes(const PpuCapturedFrame *f, const uint16 **cgram) {
+  uint8 group[kPpuMaxCgramSnapshots];
+  int other = -1, lines[2] = { 0, 0 };
+  *cgram = f->cgram[0], g_alt_cgram = NULL;
+  memset(g_line_alt, 0, sizeof(g_line_alt));
+  for (int s = 0; s < f->num_cgram; s++) {
+    if (s == 0 || !memcmp(&f->cgram[s][1], &f->cgram[0][1], 255 * sizeof(uint16)))
+      group[s] = 0;
+    else if (other < 0 || !memcmp(&f->cgram[s][1], &f->cgram[other][1], 255 * sizeof(uint16)))
+      group[s] = 1, other = other < 0 ? s : other;
+    else
+      return false;
+  }
+  if (other < 0)
+    return true;
+  if (memcmp(&f->cgram[other][128], &f->cgram[0][128], 128 * sizeof(uint16)))
+    return false;  // the sprites' colors
+  for (int line = 1; line <= kScreenH; line++)
+    lines[group[f->lines[line].cgram_index]]++;
+  int alt_group = lines[1] > lines[0] ? 0 : 1;
+  const uint16 *base = f->cgram[alt_group ? 0 : other], *alt = f->cgram[alt_group ? other : 0];
+  for (int line = 1; line <= kScreenH; line++)
+    g_line_alt[line] = group[f->lines[line].cgram_index] == alt_group;
+  g_alt_diff2 = g_alt_diff4 = false;
+  for (int i = 1; i < 128; i++) {
+    if (base[i] != alt[i]) {
+      g_alt_diff4 |= (i & 15) != 0;
+      g_alt_diff2 |= i < 32 && (i & 3);
+    }
+  }
+  *cgram = base, g_alt_cgram = alt;
+  return true;
+}
+
 bool GpuPpu_Prepare(Ppu *ppu) {
   g_gpu_ppu_stats.fail_reason = "";
   if (!g_inited)
@@ -1955,10 +2024,9 @@ bool GpuPpu_Prepare(Ppu *ppu) {
   if (f->first_line != 1 || f->last_line != kScreenH)
     FAIL("incomplete frame");
   GPROF_BEGIN();
-  // Palette changes during the frame are only supported for the backdrop color.
-  for (int s = 1; s < f->num_cgram; s++)
-    if (memcmp(&f->cgram[s][1], &f->cgram[0][1], 255 * sizeof(uint16)) != 0)
-      FAIL("palette changes mid-frame");
+  const uint16 *frame_cgram;
+  if (!SplitPalettes(f, &frame_cgram))
+    FAIL("palette changes mid-frame");
 
   g_frame_no++;
   g_gpu_ppu_stats.tiles_decoded = g_tiles_decoded = 0;
@@ -1996,7 +2064,7 @@ bool GpuPpu_Prepare(Ppu *ppu) {
         piece_set += !same_pieces;
       }
 #endif
-      if (LineRegsEqual(ls, prev) && same_pieces &&
+      if (LineRegsEqual(ls, prev) && same_pieces && g_line_alt[line] == g_line_alt[line - 1] &&
           f->cgram[ls->cgram_index][0] == f->cgram[prev->cgram_index][0]) {
         g_bands[g_num_bands - 1].y1 = line;
         continue;
@@ -2014,7 +2082,7 @@ bool GpuPpu_Prepare(Ppu *ppu) {
       ok = false, g_gpu_ppu_stats.fail_reason = "OBSEL changes mid-frame";
     Band *b = &g_bands[g_num_bands++];
     b->y0 = line - 1, b->y1 = line, b->line = line;
-    b->hud = false, b->piece_set = piece_set;
+    b->hud = false, b->piece_set = piece_set, b->alt = g_line_alt[line];
 #ifdef SMW_WIDESCREEN
     if (line == 1 && g_vw != kScreenW) {
       memset(prev_pieces, 0, sizeof(prev_pieces));
@@ -2037,20 +2105,25 @@ bool GpuPpu_Prepare(Ppu *ppu) {
   }
   GPROF_MARK(kPpuProf_GpuBands);
 
-  DiffVramAndCgram(ppu);
+  DiffVramAndCgram(ppu, frame_cgram, g_alt_cgram);
   GPROF_MARK(kPpuProf_GpuDiff);
 
   // Layer textures for every BG used by a band.
   for (int i = 0; i < g_num_bands && ok; i++) {
     Band *b = &g_bands[i];
+    if (b->m7 && b->alt && !b->blank) {  // (mode 7 is drawn with the frame's colors)
+      ok = false, g_gpu_ppu_stats.fail_reason = "palette changes mid-frame";
+      break;
+    }
     if (b->blank || b->m7)
       continue;
     LoadLineRegs(ppu, f, b->line);
     for (int l = 0; l < 3; l++) {
       if (!((b->main | b->sub) & (1 << l)))
         continue;
+      bool alt = b->alt && (l == 2 ? g_alt_diff2 : g_alt_diff4);
       LayerSlot *s = GetSlot(PPU_bgTilemapAdr(ppu, l), PPU_bgTilemapWider(ppu, l) != 0,
-                             PPU_bgTilemapHigher(ppu, l) != 0, PPU_bgTileAdr(ppu, l), l == 2 ? 2 : 4);
+                             PPU_bgTilemapHigher(ppu, l) != 0, PPU_bgTileAdr(ppu, l), l == 2 ? 2 : 4, alt);
       if (!s) {
         ok = false, g_gpu_ppu_stats.fail_reason = "out of layer slots";
         break;
@@ -2772,6 +2845,7 @@ static void AddLayerRuns(const Band *b, int l, const Bg1Run *runs, int n, int dx
 static struct SplitCache {
   uint16 e[4];
   int tile_adr, bpp;
+  bool alt;
   uint32 at;  // frame it was found in (0: unused)
   uint8 a[16], z[16];
   uint16 edge, inner;
@@ -2781,13 +2855,14 @@ static int g_split_cache_next;
 
 static void SplitRows(SplitCell *f, const LayerSlot *s, int tx, int ty) {
   const Ppu *ppu = g_draw_ppu;
+  const PalCtx *pc = &g_pal_ctx[s->alt];
   uint16 ok[16] = { 0 }, black[16] = { 0 }, reg[16] = { 0 }, ents[4];
   int words = s->bpp == 4 ? 16 : 8, colors = s->bpp == 4 ? 16 : 4;
   for (int q = 0; q < 4; q++)
     ents[q] = ppu->vram[TilemapWord(s, (tx + (q & 1)) & (s->w_tiles - 1), (ty + (q >> 1)) & (s->h_tiles - 1))];
   for (int i = 0; i < (int)countof(g_split_cache); i++) {
     struct SplitCache *k = &g_split_cache[i];
-    if (!k->at || k->tile_adr != s->tile_adr || k->bpp != s->bpp || k->side != f->side ||
+    if (!k->at || k->tile_adr != s->tile_adr || k->bpp != s->bpp || k->alt != s->alt || k->side != f->side ||
         memcmp(k->e, ents, sizeof(ents)))
       continue;
     bool same = true;
@@ -2795,7 +2870,7 @@ static void SplitRows(SplitCell *f, const LayerSlot *s, int tx, int ty) {
       int base = s->tile_adr + (ents[q] & 0x3ff) * words, pal = ents[q] >> 10 & 7;
       for (int w = 0; w < words; w += 8)
         same &= g_vram_mod[((base + w) & 0x7fff) >> 3] <= k->at;
-      same &= (s->bpp == 4 ? g_pal16_mod[pal] : g_pal4_mod[pal]) <= k->at;
+      same &= (s->bpp == 4 ? pc->pal16_mod[pal] : pc->pal4_mod[pal]) <= k->at;
     }
     if (same) {
       memcpy(f->a, k->a, 16), memcpy(f->z, k->z, 16);
@@ -2813,7 +2888,7 @@ static void SplitRows(SplitCell *f, const LayerSlot *s, int tx, int ty) {
       for (int x = 0; x < 8; x++, n >>= 4) {
         if (!(n & 15))
           continue;
-        if (ppu->cgram[pal + (n & 15)] & 0x7fff)
+        if (pc->cgram_shadow[pal + (n & 15)] & 0x7fff)
           ok[qy + y] |= 1 << (qx + x);
         else
           black[qy + y] |= 1 << (qx + x);
@@ -2856,7 +2931,7 @@ static void SplitRows(SplitCell *f, const LayerSlot *s, int tx, int ty) {
   f->rows_ok = true;
   struct SplitCache *k = &g_split_cache[g_split_cache_next++ % countof(g_split_cache)];
   memcpy(k->e, ents, sizeof(ents));
-  k->tile_adr = s->tile_adr, k->bpp = s->bpp, k->at = g_frame_no;
+  k->tile_adr = s->tile_adr, k->bpp = s->bpp, k->alt = s->alt, k->at = g_frame_no;
   memcpy(k->a, f->a, 16), memcpy(k->z, f->z, 16);
   k->edge = f->edge, k->inner = f->inner, k->side = f->side;
 }
@@ -3967,6 +4042,8 @@ static void DrawEye(C3D_RenderTarget *main_rt, C3D_RenderTarget *sub_rt, C3D_Tex
                     bool need_sub);
 
 void GpuPpu_Draw(enum DisplayMode mode) {
+  if (aptShouldClose())  // closing: the GPU is the HOME Menu's (Video_Closing)
+    return;
   uint64_t t_wait = svcGetSystemTick();
   C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
   uint64_t t_tex = svcGetSystemTick();

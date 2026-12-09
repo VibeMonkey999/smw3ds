@@ -1,4 +1,5 @@
-// Save states: saves/state<N>.sav in the data folder.
+// Save states: state<N>.sav in the save folder (saves/ in the data folder; saves_3ds.c:
+// per ROM).
 //
 // A state is upstream's snapshot format (what RtlSaveLoad writes: key log, base snapshot,
 // SNES state) plus a trailer of ours at the end, which upstream's loader never reads:
@@ -53,7 +54,7 @@ void States_Init(void) {
 }
 
 static void SlotPath(int slot, char *out, size_t n) {
-  snprintf(out, n, "saves/state%d.sav", slot);
+  snprintf(out, n, "%s/state%d.sav", Saves_Dir(), slot);
 }
 
 // The current game as a state file image (malloc'd).
@@ -79,7 +80,7 @@ static uint8 *MakeState(size_t *size) {
 bool States_Save(int slot, char *msg, size_t n) {
   size_t size;
   uint8 *data = MakeState(&size);
-  char path[32];
+  char path[160];
   SlotPath(slot, path, sizeof(path));
   if (!data || !BgWrite_Submit(path, data, size)) {
     snprintf(msg, n, "COULDN'T SAVE SLOT %d", slot);
@@ -126,7 +127,7 @@ static void LoadImage(const uint8 *data, size_t size) {
 }
 
 bool States_Load(int slot, char *msg, size_t n) {
-  char path[32];
+  char path[160];
   SlotPath(slot, path, sizeof(path));
   BgWrite_WaitIdle();  // a save to this slot may still be on its way to the SD card
   size_t size;
@@ -164,6 +165,24 @@ bool States_Reset(char *msg, size_t n) {
   return true;
 }
 
+bool States_Restart(bool keep_undo, char *msg, size_t n) {
+  if (!g_power_on) {
+    snprintf(msg, n, "ROM CHANGED. CAN'T RESTART: OUT OF MEMORY");
+    return false;
+  }
+  if (keep_undo) {
+    free(g_undo);
+    g_undo = MakeState(&g_undo_size);
+    g_undo_is_reset = true;
+  } else {
+    free(g_undo);
+    g_undo = NULL;
+  }
+  LoadImage(g_power_on, g_power_on_size);
+  snprintf(msg, n, keep_undo ? "SAME GAME DATA. GAME RESTARTED" : "ROM CHANGED. GAME RESTARTED");
+  return true;
+}
+
 bool States_CanUndoLoad(void) {
   return g_undo != NULL;
 }
@@ -185,8 +204,8 @@ bool States_UndoLoad(char *msg, size_t n) {
 }
 
 void States_Describe(int slot, char *out, size_t n) {
-  char path[64];
-  snprintf(path, sizeof(path), "%s/saves/state%d.sav", SMW3DS_DATA_DIR, slot);
+  char path[192];
+  snprintf(path, sizeof(path), "%s/%s/state%d.sav", SMW3DS_DATA_DIR, Saves_Dir(), slot);
   u64 mtime = 0;
   if (R_FAILED(archive_getmtime(path, &mtime))) {
     snprintf(out, n, "EMPTY");

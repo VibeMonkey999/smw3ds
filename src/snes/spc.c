@@ -46,6 +46,108 @@ static void spc_doOpcode(Spc* spc, uint8_t opcode);
 
 // addressing modes and opcode functions not declared, only used after defintions
 
+#ifdef SMW_AMK
+// spc_runApuBlock (below) brings the timers up to date only when the SPC700 looks at
+// them: s_timer_cycle is the APU cycle they are up to date for (all cycles before it
+// counted), s_instr_cycle the cycle the running instruction started on.
+static bool s_block_run;
+extern volatile bool g_amk_dsp_pending;  // smw_amk_driver.c
+extern uint16_t g_amk_stop_pc;           // ... a run stops before the instruction there
+void AmkDrv_DspPending(Apu* apu, uint32_t upto);
+static uint32_t s_instr_cycle, s_timer_cycle;
+static uint16_t s_idle_pc = 0xffff;  // a candidate for an idle loop (spc_runApuBlock)
+static void spc_timersSync(Apu* apu);
+#ifdef SPC_DECODE_CACHE
+static uint32_t spc_dcRunApu(Spc *spc, uint32_t *pcyc, uint32_t dspc, uint32_t end, bool to_block_end);  // spc_decode.h
+bool spc_dcReady(Apu *apu);
+void spc_dcRomChanged(void);
+#endif
+// The idle loop's address from a timer counter read that saw 0 (spc_readIo): the reading
+// instruction if it is "MOV A/X/Y,!$00FD-$00FF" (3 bytes: SMW's own engine and the older
+// AddMusic tools poll so), else 2 bytes before (a "MOV r,$FD": AddmusicK).
+static inline uint16_t spc_idleHint(Spc* spc, uint16_t adr) {
+  const uint8_t* r = spc->apu->ram;
+  uint16_t pc = spc->pc;
+  uint8_t op = r[(uint16_t)(pc - 3)];
+  if(r[(uint16_t)(pc - 1)] == 0 && r[(uint16_t)(pc - 2)] == adr && (op == 0xe5 || op == 0xe9 || op == 0xec))
+    return pc - 3;
+  return pc - 2;
+}
+#ifdef SPC_DC_STATS
+uint64_t g_spc_stats_ins;  // PC tools: SPC700 instructions run by the plain loop
+#endif
+#ifdef SPC_DC_CHECK
+#include "spc_decode_check.h"
+static void sdc_verifyAll(Apu *apu, bool on);
+#else
+#define SDC_LOG(adr, v, kind)
+#define SDC_UNDO(adr)
+#define SDC_READIO_REPLAY(spc, adr)
+#define SDC_WRITEIO_SKIP()
+#define SDC_FETCH(spc)
+#endif
+
+// AddmusicK hacks run the SPC700 all the time (smw_amk.c): plain RAM inline, without the
+// call and switch in apu_cpuRead/apu_cpuWrite (the same result; I/O at $F0-$FF, IPL ROM
+// from $FFC0), and those in a function of their own.
+static uint8_t __attribute__((noinline)) spc_readIo(Spc* spc, uint16_t adr) {
+  SDC_READIO_REPLAY(spc, adr);
+  if (s_block_run && adr >= 0xfd && adr <= 0xff) {  // a timer's counter
+    spc_timersSync(spc->apu);
+    uint8_t v = apu_cpuRead(spc->apu, adr);
+    if (v == 0)  // maybe "MOV r,$FD; BEQ" waiting for the timer: checked when it's there
+      s_idle_pc = spc_idleHint(spc, adr);
+    return v;
+  }
+  return apu_cpuRead(spc->apu, adr);
+}
+
+static void __attribute__((noinline)) spc_writeIo(Spc* spc, uint16_t adr, uint8_t val) {
+  SDC_WRITEIO_SKIP();
+  if (s_block_run && (adr == 0xf1 || (adr >= 0xfa && adr <= 0xfc)))  // timer enable, targets
+    spc_timersSync(spc->apu);
+#ifdef SPC_DECODE_CACHE
+  bool rom = spc->apu->romReadable;
+  apu_cpuWrite(spc->apu, adr, val);
+  if (spc->apu->romReadable != rom)  // the IPL ROM mapped or not: decoded again up there
+    spc_dcRomChanged();
+#else
+  apu_cpuWrite(spc->apu, adr, val);
+#endif
+}
+
+#ifndef SPC_DC_CHECK
+static inline uint8_t spc_read(Spc* spc, uint16_t adr) {
+  if ((adr & 0xfff0) != 0x00f0 && adr < 0xffc0)
+    return spc->apu->ram[adr];
+  return spc_readIo(spc, adr);
+}
+#else
+static inline uint8_t spc_read(Spc* spc, uint16_t adr) {
+  uint8_t v = (adr & 0xfff0) != 0x00f0 && adr < 0xffc0 ? spc->apu->ram[adr] : spc_readIo(spc, adr);
+  SDC_LOG(adr, v, 1);
+  return v;
+}
+#endif
+
+static inline void spc_write(Spc* spc, uint16_t adr, uint8_t val) {
+  SDC_LOG(adr, val, 2);
+#ifdef SPC_DECODE_CACHE
+  if ((adr & 0xfff0) != 0x00f0) {  // apu_cpuWrite only writes RAM there too
+    spc->apu->ram[adr] = val;
+    if (__builtin_expect(g_spc_dc_code[adr >> 3] >> (adr & 7) & 1, 0))  // decoded code
+      spc_dcInvalidate(spc->apu->ram, adr);
+  } else {
+    spc_writeIo(spc, adr, val);
+  }
+#else
+  if ((adr & 0xfff0) != 0x00f0)  // apu_cpuWrite only writes RAM there too
+    spc->apu->ram[adr] = val;
+  else
+    spc_writeIo(spc, adr, val);
+#endif
+}
+#else
 static uint8_t spc_read(Spc* spc, uint16_t adr) {
   return apu_cpuRead(spc->apu, adr);
 }
@@ -53,6 +155,7 @@ static uint8_t spc_read(Spc* spc, uint16_t adr) {
 static void spc_write(Spc* spc, uint16_t adr, uint8_t val) {
   apu_cpuWrite(spc->apu, adr, val);
 }
+#endif
 
 Spc* spc_init(Apu* apu) {
   Spc* spc = malloc(sizeof(Spc));
@@ -65,6 +168,9 @@ void spc_free(Spc* spc) {
 }
 
 void spc_reset(Spc* spc) {
+#if defined(SPC_DECODE_CACHE) && !defined(APU_CODE_COPY)
+  spc_dcFlush();  // (apu_reset clears ARAM)
+#endif
   spc->a = 0;
   spc->x = 0;
   spc->y = 0;
@@ -84,6 +190,9 @@ void spc_reset(Spc* spc) {
 
 void spc_saveload(Spc *spc, SaveLoadInfo *sli) {
   sli->func(sli, &spc->a, offsetof(Spc, cyclesUsed) - offsetof(Spc, a));
+#if defined(SPC_DECODE_CACHE) && !defined(APU_CODE_COPY)
+  spc_dcFlush();  // (a state loaded: ARAM replaced; apu_saveload loads it first)
+#endif
 }
 
 int spc_runOpcode(Spc* spc) {
@@ -95,7 +204,215 @@ int spc_runOpcode(Spc* spc) {
   return spc->cyclesUsed;
 }
 
+#ifdef SMW_AMK
+// The APU for one block of audio (534 samples) or a number of cycles, for AddmusicK hacks
+// (src/smw_amk.c, snes_catchupApu while the hack's 65816 code talks to it): the same as
+// upstream's apu_cycle loop, cycle for cycle (each instruction runs on its first
+// cycle, the DSP step on cycles divisible by 32 after it, the timers count every cycle),
+// but much less work per SPC700 instruction, which matters on the 3DS's ARM11:
+// - the instructions run in a loop here (no call and timer loop for each);
+// - the timers are only brought up to date when the SPC700 reads a counter or writes a
+//   timer register (and at the end), from the cycles since;
+// - an idle loop that waits for a timer ("MOV Y,$FD; BEQ" at $0434 in AddmusicK, up to
+//   ~40 % of its instructions; "MOV Y,!$00FD; BEQ" in SMW's own engine and the older
+//   AddMusic tools, 30-60 %) is skipped while the counter can't have changed: what it does
+//   in those iterations is known (the register and flags: 0, Z; nothing else).
+static void spc_timersAdvance(Apu* apu, uint32_t n) {
+  for(int i = 0; i < 3; i++) {
+    Timer* t = &apu->timer[i];
+    uint32_t left = t->cycles;
+    if(n <= left) {
+      t->cycles = left - n;
+      continue;
+    }
+    int shift = i == 2 ? 4 : 7;  // 16 or 128 cycles per tick
+    uint32_t period = 1u << shift;
+    uint32_t ticks = ((n - left - 1) >> shift) + 1;
+    uint32_t last = left + ((ticks - 1) << shift);
+    t->cycles = period - (n - last);
+    if(t->enabled) {
+      // Each tick: ++divider (8 bits) == target: divider 0 and counter + 1 (4 bits).
+      uint32_t first = ((t->target - t->divider - 1) & 0xff) + 1;  // ticks to the next
+      if(ticks < first) {
+        t->divider += ticks;
+      } else {
+        uint32_t every = t->target ? t->target : 256, rest = ticks - first, incs = 1;
+        if(rest >= every) {
+          incs += rest / every;
+          rest %= every;
+        }
+        t->divider = rest;
+        t->counter = (t->counter + incs) & 0xf;
+      }
+    }
+  }
+}
+
+static void spc_timersSync(Apu* apu) {
+  uint32_t n = s_instr_cycle - s_timer_cycle;
+  if(n) {
+    spc_timersAdvance(apu, n);
+    s_timer_cycle = s_instr_cycle;
+  }
+}
+
+// At the idle loop's MOV (cycle cyc): how many of its iterations (MOV, BEQ taken) can be
+// skipped, starting with this one, with each instruction starting by cycle lim; 0 if none.
+// *iter: the cycles of one iteration.
+static uint32_t spc_idleIterations(Spc* spc, uint32_t cyc, uint32_t lim, uint32_t* iter) {
+  Apu* apu = spc->apu;
+  const uint8_t* r = apu->ram;
+  uint16_t pc = spc->pc;
+  uint8_t op = r[pc];
+  // MOV A/Y/X,dp from $FD-$FF (page 0), then BEQ back to it; or MOV A/Y/X,!$00FD-$00FF,
+  // then BEQ back; all plain RAM.
+  int32_t mov;  // the MOV's cycles (all of them; the BEQ taken: 4)
+  if(!spc->p && pc >= 0x100 && pc < 0xffc0 - 4 && (op == 0xe4 || op == 0xeb || op == 0xf8) &&
+     r[pc + 1] >= 0xfd && r[pc + 2] == 0xf0 && r[pc + 3] == 0xfc) {
+    mov = 3;
+  } else if(pc >= 0x100 && pc < 0xffc0 - 5 && (op == 0xe5 || op == 0xec || op == 0xe9) &&
+            r[pc + 1] >= 0xfd && r[pc + 2] == 0x00 && r[pc + 3] == 0xf0 && r[pc + 4] == 0xfb) {
+    mov = 4;
+  } else {
+    s_idle_pc = 0xffff;
+    return 0;
+  }
+  *iter = mov + 4;
+  int32_t room = (int32_t)(lim - cyc) - mov;  // the BEQ starts by lim
+  if(room < 0) return 0;
+  s_instr_cycle = cyc;
+  spc_timersSync(apu);
+  int i = r[pc + 1] - 0xfd;
+  Timer* t = &apu->timer[i];
+  if(t->counter) return 0;
+  // The counter goes up on cycle cyc + until; a read up to that cycle still sees 0.
+  if(t->enabled) {
+    uint32_t first = ((t->target - t->divider - 1) & 0xff) + 1;
+    uint32_t until = t->cycles + ((first - 1) << (i == 2 ? 4 : 7));
+    if(until < (uint32_t)room) room = until;
+  }
+  return (uint32_t)room / *iter + 1;
+}
+
+// The idle loop at spc->pc (s_idle_pc): the cycles of the iterations skipped (their MOV
+// leaves 0 in its register, Z set, N clear), or 0: none, the instruction runs.
+static inline uint32_t spc_idleSkip(Spc* spc, uint32_t cyc, uint32_t lim) {
+  uint32_t iter = 0;
+  uint32_t k = spc_idleIterations(spc, cyc, lim, &iter);
+  if(k) {
+    uint8_t op = spc->apu->ram[spc->pc];
+    if(op == 0xe4 || op == 0xe5) spc->a = 0;
+    else if(op == 0xeb || op == 0xec) spc->y = 0;
+    else spc->x = 0;
+    spc->z = true;
+    spc->n = false;
+  }
+  return k * iter;
+}
+
+// The APU from apu->cycles on: until the DSP has a block of 534 samples (to_block_end), or
+// up to cycle end (the first cycle not run).
+static void spc_runApu(Spc* spc, uint32_t end, bool to_block_end) {
+  Apu* apu = spc->apu;
+  Dsp* dsp = apu->dsp;
+  if(to_block_end && dsp->sampleOffset >= 534) return;  // full already
+  // where the next instruction starts
+  uint32_t cyc = apu->cycles + apu->cpuCyclesLeft + ((uint32_t)APU_CYCLES_LEFT_HI(apu) << 8);
+  uint32_t dspc = (apu->cycles + 31) & ~31u;         // the next DSP step
+  s_timer_cycle = apu->cycles;
+  s_block_run = true;
+  bool stop = false;
+#ifdef SPC_DECODE_CACHE
+  bool dc = !g_spc_dc_off && spc_dcReady(apu);
+#ifdef SPC_DC_CHECK
+  sdc_verifyAll(apu, dc);
+#endif
+  if(dc)  // the same with the decoded instructions (spc_decode.h)
+    end = spc_dcRunApu(spc, &cyc, dspc, end, to_block_end);
+  else
+#endif
+  for(;;) {
+    // The instructions starting by the DSP step (they run first on that cycle), or by end.
+    bool last = !to_block_end && (int32_t)(dspc - end) >= 0;
+    uint32_t lim = last ? end - 1 : dspc;
+#ifdef APU_PROFILE_HOOK
+    uint32_t prof_t0 = 0;
+    if(g_apu_prof.on && --g_apu_prof.spc_countdown == 0) {
+      g_apu_prof.spc_countdown = kApuProfEvery;
+      g_apu_prof.spc_taken++;
+      prof_t0 = ApuProf_Ticks() | 1;
+    }
+#endif
+    while((int32_t)(cyc - lim) <= 0) {
+      if(spc->pc == g_amk_stop_pc) {  // the C driver takes over there (smw_amk_driver.c)
+        stop = true;
+        break;
+      }
+      if(spc->pc == s_idle_pc) {
+        uint32_t k = spc_idleSkip(spc, cyc, lim);
+        if(k) {
+          cyc += k;
+          continue;
+        }
+      }
+      s_instr_cycle = cyc;
+      cyc += spc_runOpcode(spc);
+#ifdef SPC_DC_STATS
+      g_spc_stats_ins++;
+#endif
+    }
+#ifdef APU_PROFILE_HOOK
+    if(prof_t0) {
+      uint32_t dt = ApuProf_Ticks() - prof_t0;
+      if(dt < kApuProfMaxTicks) {
+        g_apu_prof.spc_ticks += dt;
+        g_apu_prof.spc_n++;
+      }
+    }
+#endif
+    if(stop) {
+      end = cyc;
+      break;
+    }
+    if(last) break;
+    if(g_amk_dsp_pending)  // a tick the C driver made still has DSP writes due (smw_amk_driver.c)
+      AmkDrv_DspPending(apu, dspc);
+    dsp_cycle(dsp);
+    dspc += 32;
+    if(to_block_end && dsp->sampleOffset >= 534) {
+      end = dspc - 31;  // the cycle after this DSP step
+      break;
+    }
+  }
+  s_block_run = false;
+  // As after upstream's loop: the timers counted up to end, the running instruction's
+  // cycles left.
+  s_instr_cycle = end;
+  spc_timersSync(apu);
+  apu->cycles = end;
+  apu->cpuCyclesLeft = (uint8_t)(cyc - end);
+  APU_CYCLES_LEFT_HI(apu) = (uint8_t)((cyc - end) >> 8);
+}
+
+void spc_runApuBlock(Spc* spc) {
+#if defined(APU_CODE_VARIANTS) && !defined(APU_CODE_COPY)
+  if(g_apu_code) {
+    ApuCode_RunBlock(spc);
+    return;
+  }
+#endif
+  spc_runApu(spc, 0, true);
+}
+
+void spc_runApuCycles(Spc* spc, uint32_t n) {
+  spc_runApu(spc, spc->apu->cycles + n, false);
+}
+#endif
+
 static uint8_t spc_readOpcode(Spc* spc) {
+#ifdef SMW_AMK
+  SDC_FETCH(spc);
+#endif
   return spc_read(spc, spc->pc++);
 }
 
@@ -1525,3 +1842,7 @@ static void spc_doOpcode(Spc* spc, uint8_t opcode) {
     }
   }
 }
+
+#ifdef SPC_DECODE_CACHE
+#include "spc_decode.h"
+#endif

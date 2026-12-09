@@ -6,6 +6,13 @@
 #include "tracing.h"
 #include "util.h"
 #include <time.h>
+#ifdef SMW_AMK
+#include "smw_amk.h"
+// AddmusicK hacks play through the real SPC700 (smw_amk.c), not the C sound player.
+#define AMK_NOT_ACTIVE && !g_amk_active
+#else
+#define AMK_NOT_ACTIVE
+#endif
 
 enum RunMode { RM_BOTH, RM_MINE, RM_THEIRS };
 uint8 g_runmode = RM_BOTH;
@@ -57,11 +64,20 @@ bool ProcessHook(uint32 v) {
   return false;
 }
 
+#ifdef SMW_LM_OLD
+bool SmwHookSiteChanged(uint32 addr);  // smw_cpu_infra.c
+bool SmwCarrySiteChanged(uint8 opcode);
+#endif
+
 bool FixBugHook(uint32 addr) {
   switch (hookmode) {
   case 1: { // install hooks
     uint8_t *rombyte = SnesRomPtr(addr);
     hook_fixbug_orgbyte[hookcnt++] = *rombyte;
+#ifdef SMW_LM_OLD
+    if (SmwHookSiteChanged(addr))
+      return false;  // a ROM hack's own code there: no fix (it would patch other bytes)
+#endif
     *rombyte = 0;
     return false;
   }
@@ -163,6 +179,25 @@ static void VerifySnapshotsEq(Snapshot *b, Snapshot *a, Snapshot *prev) {
     fprintf(stderr, "  total of %d failed bytes\n", (int)j);
   }
 #if 1
+#ifdef SMW_LM_OLD
+  // CMP_VRAM_SKIP=A-B,... (hex word addresses, end exclusive): VRAM the compare leaves out,
+  // e.g. the tilemaps, to see the graphics behind their differences (tools/hack-survey).
+  static uint8 vram_skip[0x8000 / 8];
+  static bool vram_skip_read;
+  if (!vram_skip_read) {
+    vram_skip_read = true;
+    for (const char *e = getenv("CMP_VRAM_SKIP"); e && *e;) {
+      char *end;
+      unsigned lo = strtoul(e, &end, 16), hi = *end == '-' ? strtoul(end + 1, &end, 16) : lo + 1;
+      for (unsigned k = lo; k < hi && k < 0x8000; k++)
+        vram_skip[k >> 3] |= 1 << (k & 7);
+      e = *end == ',' ? end + 1 : "";
+    }
+  }
+  for (size_t i = 0; i < 0x8000; i++)
+    if (vram_skip[i >> 3] >> (i & 7) & 1)
+      b->vram[i] = a->vram[i];  // as the ROM's: the next frame starts from them too
+#endif
   if (memcmp(b->vram, a->vram, sizeof(uint16) * 0x8000)) {
     fprintf(stderr, "@%d: VRAM compare failed (mine != theirs, prev):\n", snes_frame_counter);
     for (size_t i = 0, j = 0; i < 0x8000; i++) {
@@ -208,6 +243,9 @@ static void MakeSnapshot(Snapshot *s) {
   s->sp = c->sp, s->dp = c->dp, s->db = c->db;
   s->pc = c->pc, s->k = c->k;
   s->flags = cpu_getFlags(c);
+#ifdef SMW_LM_OLD
+  s->e = c->e;  // a hack's reset code may push before XCE (msq): a retried frame 0 needs it
+#endif
   s->vTimer = g_snes->vTimer;
   memcpy(s->ram, g_snes->ram, 0x20000);
   memcpy(s->sram, g_snes->cart->ram, g_snes->cart->ramSize);
@@ -230,6 +268,9 @@ static void RestoreSnapshot(Snapshot *s) {
   c->sp = s->sp, c->dp = s->dp, c->db = s->db;
   c->pc = s->pc, c->k = s->k;
   g_snes->vTimer = s->vTimer;
+#ifdef SMW_LM_OLD
+  c->e = s->e;
+#endif
   cpu_setFlags(c, s->flags);
   memcpy(g_snes->ram, s->ram, 0x20000);
   memcpy(g_snes->cart->ram, s->sram, g_snes->cart->ramSize);
@@ -271,6 +312,10 @@ Snes *SnesInit(const uint8 *data, int data_size) {
 
     for (size_t i = 0; i != g_rtl_game_info->patch_carrys_count; i++) {
       uint8 t = *SnesRomPtr(g_rtl_game_info->patch_carrys[i]);
+#ifdef SMW_LM_OLD
+      if (SmwCarrySiteChanged(t))
+        continue;  // a ROM hack's own code there, not the game's ADC/SBC
+#endif
       if (t) {
         kPatchedCarrysOrg[i] = t;
         FixupCarry(g_rtl_game_info->patch_carrys[i]);
@@ -348,6 +393,10 @@ again_theirs:
       goto again_theirs;
 
     SaveBugSnapshot();
+#ifdef SMW_LM_OLD
+    g_cpu->e = g_snapshot_before.e;  // snes_saveload (the bug snapshot) clears these
+    g_snes->runningWhichVersion = 1;
+#endif
     g_rtl_game_info->run_frame_emulated();
     goto getout;
   }
@@ -363,7 +412,7 @@ getout:
 }
 
 void RtlRunFrameCompare() {
-  g_use_my_apu_code = (g_runmode != RM_THEIRS);
+  g_use_my_apu_code = (g_runmode != RM_THEIRS) AMK_NOT_ACTIVE;
 
   if (g_runmode == RM_THEIRS) {
     g_ppu = g_snes->ppu;

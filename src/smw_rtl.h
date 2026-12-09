@@ -3,14 +3,22 @@
 #include "common_rtl.h"
 // The Special World "passed" look (autumn palettes, mask Koopas, ...) is switched on by
 // bit 7 of ow_level_tile_settings[73], which is also Funky's "beaten" bit (save data).
-// With SMW_SPECIAL_WORLD_LOOK_OPTION the platform can turn the look off without touching
-// that bit (src/smw_special_look.c); without it, this is the original test.
-#ifdef SMW_SPECIAL_WORLD_LOOK_OPTION
-bool SmwSpecialWorldLook(void);
-extern bool g_smw_special_look_option;  // set by the platform; default true
-#define SMW_SPECIAL_WORLD_LOOK() SmwSpecialWorldLook()
+// site: the ROM address of the game's instruction that tests it there. With SMW_LM_NEWER a
+// Lunar Magic hack's own level per site (its "Special World passed" level, lm_newer_ow.c);
+// with SMW_SPECIAL_WORLD_LOOK_OPTION the platform can turn the look off without touching
+// that bit (src/smw_special_look.c); without both, this is the original test.
+#ifdef SMW_LM_NEWER
+bool LmSpecialWorldPassed(uint32 site);
+#define SMW_SPECIAL_WORLD_PASSED(site) LmSpecialWorldPassed(site)
 #else
-#define SMW_SPECIAL_WORLD_LOOK() ((ow_level_tile_settings[73] & 0x80) != 0)
+#define SMW_SPECIAL_WORLD_PASSED(site) ((ow_level_tile_settings[73] & 0x80) != 0)
+#endif
+#ifdef SMW_SPECIAL_WORLD_LOOK_OPTION
+bool SmwSpecialWorldLook(bool passed);
+extern bool g_smw_special_look_option;  // set by the platform; default true
+#define SMW_SPECIAL_WORLD_LOOK(site) SmwSpecialWorldLook(SMW_SPECIAL_WORLD_PASSED(site))
+#else
+#define SMW_SPECIAL_WORLD_LOOK(site) SMW_SPECIAL_WORLD_PASSED(site)
 #endif
 // Continuous cheats (docs/CHEATS.md): a flags byte in RAM that no game code uses, next to
 // upstream's my_flags. Small hooks test it; with SMW_CHEATS undefined (PC) they are
@@ -101,7 +109,8 @@ void SmwLuigi_FileSelectName(uint8 file);
 void SmwLuigi_EraseFile(uint8 file);
 void SmwLuigi_ShowPlayerSelect(void);
 uint8 SmwLuigi_PlayerSelected(uint8 row);
-int SmwLuigi_MenuCharacter(void);  // 0/1, or < 0: no 1-player game to change
+void SmwLuigi_MarioOnly(void);  // a hack without the player select: Mario
+int SmwLuigi_MenuCharacter(void);  // 0/1, or < 0: no 1-player game to change (-3: a hack without a player select)
 void SmwLuigi_SetCharacter(bool luigi);
 void SmwLuigi_SetAllStarsData(const uint8 *gfx, uint32 size, int body_slots, int kiss_dy);
 bool SmwLuigi_HasAllStarsData(void);

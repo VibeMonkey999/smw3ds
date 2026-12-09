@@ -85,6 +85,16 @@ ifeq ($(TEST_EXIT),7)
 TARGET		:=	smw3ds-testsaveprompt
 BUILD		:=	build-testsaveprompt
 endif
+ifneq ($(TEST_HANG),)
+# An endless loop in game frame TEST_HANG, for the frame watchdog: emu-test.sh hang.
+TARGET		:=	smw3ds-testhang
+BUILD		:=	build-testhang
+endif
+ifeq ($(TEST_QUIT),1)
+# L+R+X+Y closes the program as HOME > close does: emu-test.sh homeclose.
+TARGET		:=	smw3ds-testquit
+BUILD		:=	build-testquit
+endif
 
 # Game code and the shared SNES PPU/DSP. src/main.c, src/config.c and the OpenGL files
 # are the SDL front end, which this directory replaces.
@@ -103,8 +113,9 @@ SMW3DS_VERSION	:=	?
 endif
 GIT_REV		?=	unknown
 
-# Icon: APP_ICON (48x48) and APP_ICON_SMALL (24x24) PNGs, extracted from your ROM by
-# tools/banner/ and passed in by tools/build-3ds.sh; devkitPro's default icon otherwise.
+# Icon: APP_ICON (48x48) and APP_ICON_SMALL (24x24) PNGs, passed in by
+# tools/build-3ds.sh: extracted from your ROM by tools/banner/, or the original art
+# (tools/banner/original.py); devkitPro's default icon if make runs without them.
 APP_ICON_SMALL	?=
 
 # .cia: makerom and bannertool from tools/cia/fetch-tools.sh (mounted in the
@@ -116,7 +127,7 @@ BANNER_WAV	?=
 APP_UNIQUE_ID	:=	0xF53D0
 
 # ROMFS=dir: that folder becomes the RomFS of the .3dsx and the .cia (romfs:/ in the
-# game). tools/stage-sd.sh puts the game data made from your ROM in it
+# game). tools/stage-sd.sh --with-rom puts the game data made from your ROM in it
 # (dist/romfs/, tools/make-data.sh), so the game needs no files on the SD card. Such a
 # build contains Nintendo's data: it is for your own use, never to be committed or shared.
 # Without ROMFS the game reads the data from sdmc:/3ds/smw3ds/ (main_3ds.c).
@@ -146,9 +157,18 @@ CFLAGS	:=	-g -Wall -O3 -mword-relocations -ffunction-sections -fdata-sections \
 			-Wno-unused-but-set-variable -Wno-missing-braces \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) -D__3DS__ -DPPU_PIXEL_RGBA8 -DRTL_APU_QUEUE_LOCK -DPPU_FAST_RENDERER -DPPU_VRAM_DIRTY -DSMW_LOAD_MESSAGE_HOOK -DSMW_LAG_FRAMES_HOOK -DSMW_SPECIAL_WORLD_LOOK_OPTION -DSMW_LUIGI -DRTL_SAVELOAD_STREAMS -DSMW_CHEATS -DSMW_GLITCH_FIDELITY -DDSP_VOICE_GAIN \
-			-DSMW_FIX_UPSTREAM_BUGS -DSMW_WIDESCREEN \
+CFLAGS	+=	$(INCLUDE) -D__3DS__ -DPPU_PIXEL_RGBA8 -DRTL_APU_QUEUE_LOCK -DPPU_FAST_RENDERER -DPPU_VRAM_DIRTY -DSMW_LOAD_MESSAGE_HOOK -DSMW_LAG_FRAMES_HOOK -DSMW_SPECIAL_WORLD_LOOK_OPTION -DSMW_LUIGI -DSMW_LM_NEWER -DSMW_LM_OLD -DRTL_SAVELOAD_STREAMS -DRTL_SAVE_DIR_HOOK -DSMW_CHEATS -DSMW_GLITCH_FIDELITY -DDSP_VOICE_GAIN \
+			-DSMW_FIX_UPSTREAM_BUGS -DSMW_WIDESCREEN -DSMW_SPC_PLAYER_TOLERANT -DSMW_AMK -DSMW_UBERASM -DSMW_RANDOMIZER -DDSP_FAST -DPPU_MODE3 \
 			-DSYSTEM_VOLUME_MIXER_AVAILABLE=0
+# The DEBUG page's SPC700 / DSP time split (sampled; src/snes/apu.h), and copies of that
+# code at -O2 and -Os for a hardware test ([Sound] ApuCode in smw.ini; apu_code_3ds.h)
+CFLAGS	+=	-DAPU_PROFILE_HOOK -DAPU_CODE_VARIANTS
+# Lunar Magic hack data is untrusted (any ROM the user picks): bounds checks in src/lm.c
+CFLAGS	+=	-DSMW_LM_HARDENING
+# `char` is signed, as on the PC (x86) where the game code was decompiled and is tested
+# (compare mode, tools/hack-survey): ARM's default unsigned `char` turned a Hex-Rays
+# `char i; ... i >= 0` loop in lm.c into an endless one (issue 20261205-133642).
+CFLAGS	+=	-fsigned-char
 
 # make PROFILE=1: per-stage PPU timings on the bottom screen (adds timer calls per line)
 ifeq ($(PROFILE),1)
@@ -201,9 +221,18 @@ endif
 ifneq ($(TEST_OW),)
 CFLAGS	+=	-DSMW3DS_TEST_OW=$(TEST_OW)
 endif
+# TEST_HANG=N: an endless loop in game frame N, for the frame watchdog (watchdog_3ds.c)
+ifneq ($(TEST_HANG),)
+CFLAGS	+=	-DSMW3DS_TEST_HANG=$(TEST_HANG)
+endif
+# TEST_QUIT=1: L+R+X+Y closes the program as HOME > close would (test_quit_3ds.c)
+ifeq ($(TEST_QUIT),1)
+CFLAGS	+=	-DSMW3DS_TEST_QUIT
+LDFLAGS_TEST	:=	-Wl,--wrap=aptMainLoop,--wrap=aptShouldClose,--wrap=C3D_FrameBegin,--wrap=gspWaitForEvent
+endif
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,--gc-sections -Wl,-Map,$(notdir $*.map)
+LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,--gc-sections -Wl,-Map,$(notdir $*.map) $(LDFLAGS_TEST)
 
 LIBS	:=	-lcitro3d -lctru -lm
 LIBDIRS	:=	$(CTRULIB) $(PORTLIBS)
@@ -304,6 +333,14 @@ $(filter-out %.shbin.o,$(OFILES)) : $(CFLAGS_STAMP)
 $(CFLAGS_STAMP):
 	@rm -f $(DEPSDIR)/cflags.*
 	@touch $@
+
+# The SPC700 + DSP code's smaller copies (apu_code_3ds.h).
+apu_code_o2.o : CFLAGS += -O2
+apu_code_os.o : CFLAGS += -Os
+# AddmusicK's engine in C (smw_amk_driver.c): its ~8 ticks per audio block run between the
+# DSP's 534 steps, so code size (instruction cache misses) matters more than speed: at
+# -Os 24-27 KB of ARM code per version family, at -O3 39-42 KB.
+smw_amk_drv_108.o smw_amk_drv_109.o : CFLAGS += -Os
 
 # The version and git revision reach only version.o, so a new commit or
 # version doesn't rebuild the whole game.

@@ -32,7 +32,7 @@ Replaces `main.c`'s SDL parts; the game code and `src/snes/` stay shared.
 | Input | `input_3ds.c`: remappable keys → SNES joypad bits, analog Circle Pad with a dead zone, save-state hotkeys; touch screen for the menu |
 | Video | `video_3ds.c`, citro3d: textures + quads on both screens; the bottom screen's menu is drawn by the CPU (`ui_3ds.c`) and shown by the GPU over the LEVEL theme's live background (`bottom_3ds.c`) |
 | Audio | `audio_3ds.c`: ndsp, double-buffered at 32 kHz stereo, generated on its own thread and core (see "Threads and cores") |
-| Files | Game data (`smw_assets.dat`, optional `luigi_assets.dat`) inside the `.3dsx` / `.cia` (RomFS) when built with `tools/stage-sd.sh`, else from `sdmc:/3ds/smw3ds/`; that folder also holds `smw.ini` and `saves/` (SRAM, save states), written by a background thread (`bgwrite_3ds.c`) |
+| Files | Game data (`smw_assets.dat`, optional `luigi_assets.dat`) inside the `.3dsx` / `.cia` (RomFS) when built with `tools/stage-sd.sh --with-rom`, else from `sdmc:/3ds/smw3ds/`, or made on the console from a ROM picked in the ROM picker (the USA game, recognized by its CRC-32, and ROM hacks alike: the built-in converter, `assets_compile.c`; the ROM-free build has no RomFS); that folder also holds `smw.ini` and `saves/` (SRAM, save states; a ROM hack's in `saves/hacks/<name>/`, `saves_3ds.c`), written by a background thread (`bgwrite_3ds.c`) |
 | Config | Our own `smw.ini` (`settings_3ds.c`); upstream's `config.c` isn't built (its keys are for PC) |
 | CPU speed | `osSetSpeedupEnable(true)` (only has an effect on New 3DS) |
 
@@ -53,8 +53,12 @@ Replaces `main.c`'s SDL parts; the game code and `src/snes/` stay shared.
   action, section header, note; six on screen, longer pages scroll). Pages are
   immediate-mode functions that call the row functions in order, in a drawing pass and
   in input passes that deliver one event (left, right, press, slide) to one row. Pages:
-  GAME (PLAYER Mario / Luigi, LUIGI LOOK, HALLOWEEN PALETTE = the Special World look
-  once it is beaten, PLAY WITH MENU, WHILE PLAYING, MENU THEME, RESET GAME, EXIT GAME),
+  GAME (PLAYER Mario / Luigi, LUIGI LOOK, LUIGI ROM = the ROM picker for the All-Stars
+  ROM, HALLOWEEN PALETTE = the Special World look
+  once it is beaten, PLAY WITH MENU, WHILE PLAYING, MENU THEME, CHANGE ROM = the ROM picker for
+  another game, restarted without restarting the program, RESET GAME, EXIT GAME; with a
+  ROM hack loaded, rows it can't use aren't made at all: LUIGI ROM, and LUIGI LOOK
+  without the All-Stars data),
   VIDEO (DISPLAY mode, SMOOTHING, 3D, 3D DIMMING, 3D BLUR), SOUND, PAD, SAVE (10 state
   slots, UNDO, hotkeys), CHEATS (`cheats_3ds.c`, see [CHEATS.md](CHEATS.md)), DEBUG
   (timing stats, RENDERER, LIVE); header with L/R page buttons, footer
@@ -426,7 +430,9 @@ picture with the border continued to the screen's edges, and some screens stay 2
   at half speed or fixed, layer 3 at half speed in tilesets 1 and 3) would move on its own
   (the background would start scrolling before the view does). The scroll the NMI
   / IRQ writes for those layers gets `SmwWide_BgDx`: it scrolls with the view (0 in the
-  middle of a level). RAM is unchanged.
+  middle of a level). RAM is unchanged. In Lunar Magic hacks layer 2 has more speeds
+  (3.33: >> 0-6; 3.40+: also x + x/5, constant speeds): there the background is put where
+  the camera in the view's middle would put it, from `Lm_Layer2XAt` (lm.c).
 - **Without `SMW_WIDESCREEN`** every macro of `smw_wide.h` is its original value (0, the
   SNES's test, ...), so the PC build is upstream's code; with the flag and 0 / 0 (setting
   off, 256-wide rooms) the same paths run.
@@ -449,7 +455,13 @@ picture with the border continued to the screen's edges, and some screens stay 2
   8 columns left of the window. That is exactly a centered 400 pixel view plus 56; with
   the view at a level's edge the 32 columns start 3 left of the view instead (2 spare
   columns each side). Nothing else in the streaming changes. When the setting changes in
-  the middle of a level the tilemaps are filled again (`InitializeLevelLayer1And2Tilemaps`).
+  the middle of a level the tilemaps are filled again (`InitializeLevelLayer1And2Tilemaps`;
+  a Lunar Magic background from Lunar Magic's copy of it at $7FBC00, as $7EB900, where
+  the game loaded it, holds other data by then: `RefillTilemaps` in `src/smw_wide.c`).
+  Lunar Magic hacks stream through `src/lm.c`, which works its columns out itself (rows of
+  20 blocks from 2 left of the window, the column 1 left / 17 right of it when scrolling):
+  in the wide view its rows are all 32 blocks from the same first column and its scrolling
+  columns are the 32's first and last (`WIDE_LM_COL`, `WIDE_LM_ROW_BLOCKS`).
 - **Sprite spawn and despawn** (`ParseLevelSpriteList_Entry2`, `LoadSpritesOnLevelLoad`, the
   three `SubOffscreen_*`): the same distances as on the SNES, from the view's edges instead
   of the window's, so sprites appear and disappear just outside the wider view as they do

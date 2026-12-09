@@ -15,6 +15,7 @@ void Menu_Shutdown(void);   // backlight back on
 // hidKeysDown/hidKeysHeld. Returns true when the player chose Exit.
 bool Menu_Update(uint32_t down, uint32_t held);
 bool Menu_IsOpen(void);     // the game is paused
+bool Menu_StatsShown(void);  // the DEBUG page's stats are on the bottom screen
 void Menu_Open(void);
 void Menu_Hide(void);
 // A short message in the footer, e.g. "SAVED STATE 3" (shown for a few seconds; when

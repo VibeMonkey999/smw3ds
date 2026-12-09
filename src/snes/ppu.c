@@ -619,6 +619,49 @@ static void PpuDrawBackground_2bpp_mosaic(Ppu *ppu, int y, bool sub, uint layer,
 }
 
 
+#ifdef PPU_MODE3
+// BG mode 3 (only hacks set it: SMWCP1's Toad Town, a 256-colour BG1; the game itself uses
+// modes 1 and 7): BG1 8bpp, BG2 4bpp. An 8bpp tile is 32 words, planes 0-1 at word 0, 2-3
+// at 8, 4-5 at 16, 6-7 at 24; the pixel is the CGRAM index itself (no palette bits). Not
+// done: direct colour (CGWSEL bit 0), BG1 mosaic, 16x16 tiles (as for the other layers).
+// The same code in src/snes/ppu.c and src/platform/3ds/ppu_fast.c (tools/ppu-check.sh).
+static void PpuDrawBackground_8bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZbufType zhi, PpuZbufType zlo) {
+  if (!IS_SCREEN_ENABLED(ppu, sub, layer))
+    return;  // layer is completely hidden
+  PpuWindows win;
+  IS_SCREEN_WINDOWED(ppu, sub, layer) ? PpuWindows_Calc(&win, ppu, layer) : PpuWindows_Clear(&win, ppu, layer);
+  y += ppu->vScroll[layer];
+  int sc_offs = PPU_bgTilemapAdr(ppu, layer) + (((y >> 3) & 0x1f) << 5);
+  if ((y & 0x100) && PPU_bgTilemapHigher(ppu, layer))
+    sc_offs += PPU_bgTilemapWider(ppu, layer) ? 0x800 : 0x400;
+  const uint16 *tps[2] = {
+    &ppu->vram[sc_offs & 0x7fff],
+    &ppu->vram[sc_offs + (PPU_bgTilemapWider(ppu, layer) ? 0x400 : 0) & 0x7fff]
+  };
+  int tileadr = PPU_bgTileAdr(ppu, layer);
+  for (size_t windex = 0; windex < win.nr; windex++) {
+    if (win.bits & (1 << windex))
+      continue;  // layer is disabled for this window part
+    uint x = win.edges[windex] + ppu->hScroll[layer];
+    PpuZbufType *dstz = ppu->bgBuffers[sub].data + win.edges[windex] + kPpuExtraLeftRight;
+    PpuZbufType *dstz_end = ppu->bgBuffers[sub].data + win.edges[windex + 1] + kPpuExtraLeftRight;
+    for (; dstz != dstz_end; dstz++, x++) {
+      uint32 tile = tps[x >> 8 & 1][(x >> 3) & 0x1f];
+      int ta = tileadr + (tile & 0x3ff) * 32 + ((tile & 0x8000) ? 7 - (y & 7) : y & 7);
+      int bit = (tile & 0x4000) ? x & 7 : 7 - (x & 7);
+      uint pixel = 0;
+      for (int k = 0; k < 4; k++) {
+        uint planes = ppu->vram[(ta + 8 * k) & 0x7fff];
+        pixel |= ((planes >> bit) & 1) << (2 * k) | ((planes >> (8 + bit)) & 1) << (2 * k + 1);
+      }
+      PpuZbufType z = (tile & 0x2000) ? zhi : zlo;
+      if (pixel && z > dstz[0])
+        dstz[0] = z + pixel;
+    }
+  }
+}
+#endif
+
 // Assumes it's drawn on an empty backdrop
 static void PpuDrawBackground_mode7(Ppu *ppu, uint y, bool sub, PpuZbufType z) {
   int layer = 0;
@@ -765,6 +808,18 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
 #endif
     else
       PpuDrawBackground_2bpp(ppu, y, sub, 2, bg3prio, 0x1200);
+#ifdef PPU_MODE3
+  } else if (PPU_mode(ppu) == 3) {
+    // Mode 3, front to back: OBJ 3, BG1 high, OBJ 2, BG2 high, OBJ 1, BG1 low, OBJ 0, BG2
+    // low (the OBJ levels are 14, 10, 6, 2; the layer in bits 8-11 as in mode 1).
+    if (ppu->lineHasSprites)
+      PpuDrawSprites(ppu, y, sub, true);
+    PpuDrawBackground_8bpp(ppu, y, sub, 0, 0xc000, 0x4000);
+    if (PPU_mosaicSize(ppu) > 1 && PPU_mosaicEnabled(ppu, 1))
+      PpuDrawBackground_4bpp_mosaic(ppu, y, sub, 1, 0x8100, 0x1100);
+    else
+      PpuDrawBackground_4bpp(ppu, y, sub, 1, 0x8100, 0x1100);
+#endif
   } else {
     // mode 7
     PpuDrawBackground_mode7(ppu, y, sub, 0x5000);
