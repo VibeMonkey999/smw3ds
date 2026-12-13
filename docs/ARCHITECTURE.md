@@ -274,7 +274,10 @@ CPU renderer replays the recorded lines (same pixels as drawing live).
   Iggy's Castle's first room (0x101; told apart from its room after the midway door,
   same tileset and level mode, by its sprite list pointer $CE-$D0 = $07:C66F) shifts
   every depth by -1 (`S.shift`, in `Stereo_EyeShift`): its climbing fences at the
-  screen, the play layer 1 px in front of it.
+  screen, the play layer 1 px in front of it, the status bar too. Layer 3 drawn in
+  pieces (the wide status bar) moves each piece whole, its clip edges with the eye's
+  shift: clipped in place, the right eye showed a column of the coin icon's outline at
+  the middle piece's end, a black line beside TIME (issue 20261211-222142).
   The scene (level, overworld, cutscene) comes from the game mode $0100. The fade-out
   modes 0x0B, 0x0F and 0x10 (out of a level to the map, out of the map into a level,
   through a door or pipe into another room, a map pipe or star warp) keep the scene of
@@ -338,6 +341,11 @@ CPU renderer replays the recorded lines (same pixels as drawing live).
     backdrop: no backdrop dimming there (`SetDepthCues`); otherwise the black backdrop
     above and below the goal's and the keyhole's closing circle would be dimmed toward H,
     bands of the haze color around the circle.
+    The tall view's rows under the status bar whose layer 3 is left out (`HideLayer3`:
+    COURSE CLEAR, messages; `Band.l3_hidden`) count layer 3 as shown for the backdrop's
+    dimming, as the SNES has it there: with the band's deepest background taken without
+    it (BG2's 24, not BG3's 32), those rows' sky was dimmed less, a more saturated band
+    (Vanilla Secret 3: the 8 rows above the bar, issue 20261210-222300).
     Black H (or no background layer: the arena rooms' wall sprites) draws exactly the
     commands of plain dimming. H is added once per pixel: in bands whose backdrop the math adds the
     subscreen to (`HazeOnSub`), on the subscreen (its background layers and its backdrop,
@@ -423,8 +431,22 @@ picture with the border continued to the screen's edges, and some screens stay 2
   side: while it loads earlier than the SNES would, only one out of the view too; from the
   SNES's own spawn column on, any of them. Until then the entry waits and is tried every
   frame. A group (0xE0: 3 platforms, 0xDE: 5 Eeries) waits for room for all of it until
-  that column, then loads as many as fit, as on the SNES. More slots aren't an option: a
-  setting's other slots share OAM with other things.
+  that column, then loads as many as fit, as on the SNES. The SNES's column is inside the
+  wide view (32 right of the window, the view goes 72 further), so a sprite loaded there
+  appears out of nothing in sight (Cheese Bridge Area's saws, Forest of Illusion 2's
+  urchins and fish). So an entry waits only while it would still start out of the view
+  (drawn from 8 left of its start to 16 right of it; above or below the view counts as
+  out); after that it isn't loaded, as on the SNES when its column has no slot, and the
+  slots it frees are only ones out of the view (at most 8 pixels at its edge). Except what the level needs to be played as made
+  (`KeepsWaiting`, by sprite number, as the wait only runs in the original game:
+  platforms and other things to stand on, keys, keyholes, switches, springboards, Yoshi,
+  items, ? blocks, the goal, message boxes, bosses, the dark room's light): those wait up
+  to the SNES's column as before (YI3's last swinging platform, DP3's grey platforms).
+  While a room's first sprites load (`WIDE_LEVEL_LOAD`, columns left to right), an entry
+  in the SNES's own columns (96 left of the window to 160 right of it) takes the slot of one
+  from the wide view's extra columns, which had taken them first (else it appeared a frame
+  after the fade-in, in sight). Measure with `tools/wide-spawns.sh` (`ppu_check
+  --trace-spawns`). More slots aren't an option: a setting's other slots share OAM with other things.
 - **Backgrounds near a level's ends.** There the view stands still while the game's camera
   moves to the window's middle, and a background the game scrolls from the camera (layer 2
   at half speed or fixed, layer 3 at half speed in tilesets 1 and 3) would move on its own
@@ -448,6 +470,8 @@ picture with the border continued to the screen's edges, and some screens stay 2
   of `$7F:9C7F`, the Luigi byte, so it is in save states); scrolling switched off later
   (the goal, a boss) doesn't narrow the picture.
 - While a picture fades out (modes 0x0B, 0x0F, 0x10, 0x15, 0x16) it keeps its width.
+- All of these rooms (levels) are 240 lines tall all the same, except the entrance scenes
+  (castle gate, ghost house door, no-Yoshi sign): see "Tall view".
 
 ### Game code hooks
 - **Tile columns** (`CalculateRowOrColumnOfTilemapToUpdate`, `SmwWide_TileCol0`): the game
@@ -471,6 +495,16 @@ picture with the border continued to the screen's edges, and some screens stay 2
   side exits), and the on-screen tests of extended / minor extended / bounce / coin / score /
   cluster sprites, shooters and generators (`smw_02.c`, `smw_03.c`; macros `WIDE_VIEW`,
   `WIDE_X_OFF`, `WIDE_SPAWN_X`, `WIDE_RAND_X`, ...).
+- **8-bit distance tests** (`WIDE_SEL(orig, wide)`): many sprites test the player's x
+  distance on its low byte only, `(uint8)(player x - sprite x + d) < 2d`. On the SNES a
+  sprite is rarely ~256 pixels from the player; in the wide view it often is (spawned in
+  the right margin, kept in the left one), and the low byte wraps: a falling spike in the
+  right margin, 250 pixels ahead, fell at once (Roy's Castle, issue 20261211-125130). In
+  the wide view these tests use the 16-bit distance: Thwomp, Monty Mole, piranha plants,
+  Yoshi's egg, wall rebound, Magikoopa (`smw_01.c`), Bullet Bill shooter, Rip Van Fish (x),
+  Chargin' Chucks (whistle, jump), jumping piranha plant, pipe Lakitu (`smw_02.c`), Swooper,
+  Blargg, falling spike 0xB2 (`smw_03.c`). Rooms that stay 256 wide (bonus game, Koopa kid
+  rooms) keep theirs.
 - **Sprite tile x.** A 400 pixel view around the window needs x from -160 to 399, more
   than OAM's 9 bits. While the view is wide, a tile's byte in the game's size buffer
   (`$0420`: bit 0 = x bit 8, bit 1 = size) also has bit 2 = x bit 9 (10-bit two's
@@ -505,11 +539,15 @@ picture with the border continued to the screen's edges, and some screens stay 2
   tile columns follow the picture. Sprites keep the SNES's ranges and load 40 pixels
   inside the right edge; until they draw themselves, a throwaway copy of the game loads
   them with sprites locked and keeps only their tiles (`TitlePreview`), so they come in
-  from the edge. Layer 3 in pieces: the border (2 tiles thick) at the picture's
-  edges, its top and bottom rows continued with 224 pixel copies of their middle, the
+  from the edge. Layer 3 in pieces (`TitlePieces`): the border (2 tiles thick) at the
+  picture's edges, its top and bottom rows continued with 224 pixel copies of their middle, the
   logo, copyright line and menus in the screen's middle. The opening circle and its window
-  table, which stays on, at window scale 2 around the screen's middle. In 3D the logo's
-  rectangle (`Stereo_LayerWindow`) moves with its piece.
+  table, which stays on, at window scale 2 around the screen's middle, drawn at full
+  resolution (`SmwWide_FineWindows`, also for the title's table). In 3D the logo's
+  rectangle (`Stereo_LayerWindow`) moves with its piece, and that path takes the pieces' `dy`
+  too (the tall title's planks and lower sides: without it, the planks in 3D were 8 rows
+  low at the top and cut at the bottom). The picture is 240 lines tall too,
+  the same way (picture only, see "Tall view").
 - **Centered text and boxes:** message boxes, "COURSE CLEAR" (layer 3 scroll `-WIDE_CX`),
   the switch palace blocks, the reserve item's drop.
 - **Mosaic** (fades between rooms): the GPU renderer draws layer 3's pieces into its
@@ -527,7 +565,25 @@ picture with the border continued to the screen's edges, and some screens stay 2
   edge at 255 stay the picture's edges. Message boxes set `dx = WIDE_CX`; the level end's
   circle and the keyhole are computed at half size around 128 with scale 2 and
   `dx = point - 256` (`SmwWide_WindowsAround`), so they close around the player anywhere in
-  the view (in 2 pixel steps).
+  the view. The renderers draw them from a full-resolution copy instead
+  (`SmwWide_FineWindows`, made where the game makes its table,
+  `UpdateHDMAWindowBuffer_KeyholeEntry`): window 1's edges per picture row, from the same
+  half-width tables and the same rows-from-the-center loop, so 1 pixel steps instead of 2, and
+  the tall view's 16 rows outside the window continue the shape (they took line 1's / 224's
+  edges: a flat-sided stub under the closing circle). A row uses it only while its window 1
+  registers are what the game's table had (`SmwWide_FineWindowRow`; also the same scale / dx,
+  dropped with them outside levels), so any other window falls back to the registers. It is
+  per picture row for every layer of the row, also the status bar's layer 3 (drawn with its
+  own line's registers, whose window is 8 rows lower in the tall view: the bar was cut early,
+  and in 3D its rows next to the circle's top showed a full-width band of the depth haze).
+  The level end's circle (circle table in both halves, game mode 0x14) has radius
+  `s + (view / 256 - 1) * s * s / 240` for the game's size s (240 -> 0 in 60 frames): the
+  SNES's covers its 256 pixels at the start, at the SNES's size the wide view's far side and
+  corners went black in the first frame; eased, it starts at ~1.56x and ends exactly as the
+  SNES's. Rows below twice the circle's center the game never writes (Mario high on screen:
+  black from the start on the SNES) are drawn as the circle there. The title's circle is
+  computed while the game code sees no wide view (scale 2 from `SmwWide_TitleCircle`); its
+  full-resolution shape is made all the same and covers the tall title's 240 rows.
 - **Overworld.** The border is one 32x32-tile layer 3 picture made for 256 pixels; it is
   drawn in pieces (`SmwWide_Layer3Pieces`, which may differ per screen row).
   - *Submaps* share one 512x512 sheet: beside a submap's opening
@@ -546,9 +602,15 @@ picture with the border continued to the screen's edges, and some screens stay 2
     frame. Hooks in `smw_04.c`: the players, the generic map sprite, clouds (spawn and
     despawn), event tile sprites (their 8-bit x: the place nearer the view's middle),
     flying switch blocks, the portrait and its mask sprites, the prompt's arrows.
+    The portrait's tiles are moved to the band's offset where the OAM is read
+    (`SmwWide_ReadOam`), and again at a frame's end when the band moved on a frame whose
+    NMI uploads no OAM (the submap switch's processes 1-4: its hole showed the map,
+    issue 20261210-214552).
     The submap switch's box is drawn at twice its width (window scale 2), and window
     positions at the frame (16 / 240) count as the picture's edges there
     (`g_wide_win_open_l/r`).
+  - *Tall* (240 lines): the 224 lines in the middle, border above, the main map's opening
+    8 rows taller (see "Tall view").
 
 ### Renderers
 - **GPU renderer** (`gpu_ppu.c`): works in picture coordinates (x = window x + `g_vl`,
@@ -573,6 +635,218 @@ picture with the border continued to the screen's edges, and some screens stay 2
   software renderer with zelda3's `kPpuExtraLeftRight` made real, the same pieces, window
   rule and sprite x. For looking at any level in seconds (`tools/wide-levels.sh`: every
   level on contact sheets). Not built by default; without `PPU_WIDE` `ppu.c` is upstream's.
+
+### Tall view (240 lines; design 2026-12-10)
+The decision (2026-12-10): WIDESCREEN fills the top screen's 240
+lines natively, 1:1, instead of 224 lines with 8-line bars. The same model as the width:
+- **The camera is not changed.** `g_wide_t` / `g_wide_b` (smw_wide.h) are the picture rows
+  above / below the window's 224 lines; together 16 when tall, 0 / 0 where the picture stays
+  224 (bars back). The view is stopped at the level's top like the wide view at its ends:
+  `view_top = clamp(camera_y - 8, -1, level height - 241)` (see "Game code"), so `g_wide_t`
+  is 8 in the middle, 1 at the level's top (the 8 lines above y 0 are leftover VRAM in vanilla horizontal
+  levels and the wrong screen's rows in vertical ones). In vanilla horizontal levels the
+  bottom never stops it (camera max 0xC0: the view ends at 0x1A7 < 0x1B0).
+- **Renderer rule (every renderer, the same):** picture row `p` shows window line
+  `p - g_wide_t` (its registers, HDMA state and CGRAM; rows above line 1 use line 1's
+  state, rows below line 224 line 224's: HDMA tables are made for 224 lines). OBJ: picture
+  row = OAM y + `g_wide_t`, with OAM y `<= 0xF0` positive and `0xF1..0xFF` negative
+  (y - 256): 0xF0 is the game's "hidden" (`ResetSpritesFunc`) and is then below the view.
+  But 0xF0 is also a tile at window y -16, whose lower `g_wide_t` rows the tall view shows
+  (the SNES never did), and tiles further up still have rows in the view: Mario's head on a
+  ledge at the top edge blinked as his walk bobbed it between -15 and -16 (Forest Ghost House,
+  issue 20261211-233604). Where the game has just written a whole tile whose 16-bit window y it
+  knows, `WIDE_OAM_TOP(slot, wy)` marks the slot as a tile at `wy` (-16 up to `-15 - g_wide_t`;
+  OAM y its low byte, 0xF0 or 0xE1..0xEF, which unmarked are below the picture) or unmarks it;
+  `SmwWide_ReadOam` gives the renderers `g_wide_oam_top`. Mario and his cape
+  (`PlayerGFXRt_00E45D`, which in the tall view also writes his tiles above -16:
+  `WIDE_ABOVE_TOP`), the generic 1-tile and 2-tile stacked draws (Koopas, Goombas, Yoshi,
+  items...: -16 only, `WIDE_OAM_TOP16`; higher up they move the tile off by x), the Boo
+  ceiling's woken Boos (-16). `ResetSpritesFunc` forgets the slots it hides, a hide after a
+  draw unmarks (the carried sprite, Yoshi's head), and a mark counts only while the slot holds
+  the same tile at the same y. Unmarked 0xF0 stays hidden. Not `FinishOAMWrite` (most other
+  sprites): it can't tell a tile it was given at 0xF0 from a slot the sprite left at
+  `ResetSpritesFunc`'s 0xF0 (a Pokey's missing segments: from the sprite's y, any such slot
+  of a sprite at window y -143..112 reads as -16), so those sprites still lose a tile at -16;
+  extended sprites' tall-view test (`WIDE_VIEW_Y`) ends at -15.
+  Below the window the game hides tiles from 0xF0 on (or 0xF4, bank 2's `GetDrawInfo`), as the
+  SNES wrapped a tile there into lines 0.. at the top; a tile left at 0xF1..0xFF by something
+  just below the window (only its last row or two on the SNES's hidden line 0 or line 1) would
+  show whole above the window. A normal sprite's tiles at 0xF1..0xFF are read the way nearer
+  to the sprite's own window y: in the sprite loop (`WIDE_SPRITE_BEGIN` / `WIDE_SPRITE_END`,
+  smw_01.c) the tiles a sprite in the window's lower half or below changed to 0xF1..0xFF are
+  hidden (Vanilla Dome 3's skull rafts falling off the bottom, their tile 3 lower than the
+  test; a hack's custom sprites too). Elsewhere `WIDE_BELOW_Y(y8, wy)` where a 16-bit y is
+  known: the Sumo Bro's flames. Not the Boo ceiling's (and the reappearing Boos') waiting
+  Boos: the game draws them at their y modulo 256 (from 256 below the window on they are at
+  its top again, as their x goes around the view), so 0xF1..0xFF is above the window there
+  too; hidden, a Boo bobbing across that line blinked in and out at the top (Donut Ghost
+  House, issue 20261211-223150). A 224-line picture keeps the SNES's wrap.
+  **The status bar** (layer 3 on the lines before the IRQ, `g_wide_hud_rows`) is at the
+  top of the screen as on the SNES (the user, 2026-12-10: "at the same position relative
+  to the top of the screen"): rows `p < hud rows` draw layer 3 from window line `p` with
+  that line's registers, the other layers from `p - g_wide_t` as everywhere. Below the bar,
+  rows whose window line `p - g_wide_t` is still one of the bar's (the first `g_wide_t`
+  rows) don't repeat it: their layer 3 is the one after the IRQ continued up (the first
+  line after the IRQ's registers and scroll, tilemap row from `p - g_wide_t`), so layer 3
+  backgrounds (water, cave) run on right under the bar; where that would show one of the
+  bar's own tilemap rows again (COURSE CLEAR and messages keep layer 3 at the bar's
+  scroll), those rows have no layer 3 (`SmwWide_TallL3ShowsBar`). GPU renderer: `Band.line3` /
+  `l3_off` (0 in the bar's rows; `line3` = hud rows + 1 under it), `LayerWinRow` for the
+  3D layer windows (the underwater fish's rectangle starts at the bar's end); PC:
+  `PpuTallDrawFrame`'s `y3` / `s3`. Sprites in the bar (the item in the box) are drawn
+  `g_wide_t` higher (`WIDE_HUD_Y`, smw_00.c), and the dropped item starts that much
+  higher, under the box (smw_02.c). Bowser's fight has no status bar (mode 7, no layer 3):
+  its item box is four sprite tiles (`Spr0A0_ActivateBowserBattle_DrawItemBox`, smw_03.c),
+  raised by `WIDE_HUD_Y` too, so box and item are at the screen's top as on the SNES (the
+  box alone at window y 7 was 16 rows under the raised item: issue 20261212-122320). The
+  other bosses' mode 7 rooms have the layer 3 bar before their IRQ, as in levels.
+- **Game code:** `TallUpdate` (smw_wide.c) sets `g_wide_t` / `g_wide_b` with the width, at
+  the frame's start and again from the camera's final place at its end. Precisely
+  `view_top = clamp(camera_y - 8, -1, height - 241)`: a layer's first visible line shows its
+  line y + 1, so the view shows the level's lines top + 1 .. top + 240 (at the level's top
+  `g_wide_t` is 1: its line 0). The level height
+  is 0x1B0, Lunar Magic's height setting, or a vertical level's screens x 256 (with Lunar
+  Magic's flag 0x40 the camera goes 15 lines lower, so `g_wide_t` reaches 15). Layer 2
+  doesn't move the view (from 2026-12-12; for two days it stopped the view at its own ends,
+  and the user saw the whole picture shift as Wendy's Castle's platforms neared them: "The
+  camera shouldnt move in such an unexpected way"). Instead, in the game's own levels
+  (not Lunar Magic's), where layer 2 is a 432-line picture in its 64x64 map (a background in
+  any level, the level's layer 2 in horizontal ones: tile rows 0..53) and the view's lines
+  reach its rows 54..63, which the game never fills or shows (leftover VRAM, the overworld's;
+  the overworld rewrites the whole map), `L2EdgeRows` fills them (rows 54-58 below its line
+  431, 59-63 above its line 0, read in the 512-line map: a sprite moves Wendy's Castle's
+  0x0D4 to -1). Below line 431 layer 2's own picture goes on, the level's or a background:
+  its bottom rows repeated with the period they have there (Valley of Bowser 2's 0x115
+  pillars at y 0xCF and Donut Plains 2's 0x009 wall at 0xD2 go on down; left empty, they
+  looked wrong, as the user said: "it doesnt make sense to have no graphics under the platforms"). Above line 0 the level's own layer 2 (Wendy's Castle's 0x0D4 platforms at -1,
+  the room 0x1E2 at 0) gets an all-0 8x8 tile found in VRAM: nothing above the platforms,
+  what is behind shows; a background its own top rows repeated the same way. The period
+  is the smallest that holds for 8 rows (none: the edge block row), as Vanilla Secret 1's
+  top (y = camera / 32, 3 with the camera at 0x70) and the caves' (0x134, 0x1ED): an empty
+  band there showed the backdrop colour. A vertical level's own layer 2 and Lunar Magic's tilemaps are rings the game
+  fills as the layer moves (Lunar Magic's from the view's top row, `WIDE_LM_ROW`): not
+  touched. Sprites,
+  Mario and Yoshi already keep tiles at window y -16..239. 25 "on screen" tests hid or
+  erased things just outside 0..223 (minor extended sprites: Boo stream, water splash,
+  Z's, egg shell, star, brick pieces, Yoshi smoke; smoke puffs; bounce sprites and
+  spinning coins, drawn on the camera's 256-line page only; extended sprites: Volcano
+  Lotus fire, cloud coin, lava splash, breath bubble, generic fireball, Mario's fireball
+  and its erase, baseball, smoke puff, the fireball's block collision; Bullet Bill,
+  Magikoopa's magic, Spike Top): `WIDE_VIEW_Y(orig, wy, min, limit)` is `min - g_wide_t
+  <= wy < limit + g_wide_b` in the tall view, as `WIDE_VIEW` / `WIDE_DESPAWN` did for x
+  (gameplay changes of the same kind: things live until they leave the bigger view).
+  Limits stay below 0xF0 (OAM y 0xF0+ is hidden or above the view), and an 8-bit test
+  reads its y as OAM y does (`WIDE_WY8`: 0xF1..0xFF = -15..-1), keeping the SNES's
+  256-line wrap. The surrounding-bullets generator spawns its bottom bullets below the
+  view (`WIDE_SPAWN_Y`). Score sprites are left alone: the game keeps them inside the
+  window (moved 16 down when made above it, stopped 4 below its top).
+- **Lunar Magic 3.x tilemaps** are 256 lines tall, a ring of 16 block rows: filled from
+  the camera's row - 1, scrolled at its row (up) / row + 14 (down), columns from its row.
+  In the tall view all of these count from `view_top` (layer y - `g_wide_t`, from the
+  camera as it is when they load): filled from its row, its top / bottom row (`top + 240`:
+  a layer's first visible line shows its line y + 1) when scrolling, columns from its row, so 240 + 15 lines fit (`WIDE_LM_ROW`,
+  `WIDE_LM_COLROWS`). When a row loads (`LmHook_CheckIfLevelTilemapsNeedScrollUpdate`) is
+  keyed on that row too (`WIDE_LM_YKEY`): with the view 8 lines off the camera, the
+  camera's row changes 8 lines after the view needs the next row.
+- **Layer 3:** the overworld border: see "The overworld" below; the title border:
+  see "The title screen" below. Tileset 3 / 14's cave
+  picture (images 11 / 44, rows 30-51 of the 64x64 map at y 0xC0) and tileset 5 / 13's
+  (17 / 41, to row 52) end at the window's bottom line: `SmwWide_Layer3Image` repeats the
+  last row down to row 54 (empty rows) when the level loads.
+- **The height doesn't depend on the width** (the user, 2026-12-10: "If there are rooms
+  that have to stay 256 wide, but can be taller than 224, they should be taller"). Rooms
+  that stay 256 wide (see "Where the picture stays 256 wide") are 256x240, bars only left
+  and right. Where such a room's camera doesn't move up or down — vertical scrolling off
+  when it loads (`$1412` = 0, bit 2 of `$7F:9C7F`, `kWideRam_FixedY`, next to the fixed-room
+  bit) or a mode 7 room — it is a single picture made for 224 lines with its floor at the
+  window's bottom, so all 16 lines go above the window (`g_wide_t` 16, `g_wide_b` 0; at a
+  level's top the clamp still stops it): Yoshi's House, bonus and item rooms, the rooms before a boss, and the bosses' mode 7 rooms (Iggy / Larry,
+  Morton / Roy / Ludwig, Reznor, Bowser: lava, floor and Bowser's roof stay at the bottom as
+  on the SNES, below the roof was nothing; above is the status bar's black or Bowser's
+  sky; rows above the window take line 1's state and the plane's math goes on upwards).
+  256-wide rooms that scroll vertically (vertical-level shafts, cave and ghost house side
+  rooms, the striped bonus rooms) are 8 / 8 like the rest of the level, with the same
+  clamp. Surveyed 2026-12-10 (`tools/wide-levels.sh`, every level with `--trace-wide`, which
+  prints `t` / `b`): no 256-wide room needed 224.
+- **The overworld** (main map and submaps, modes 0x0C-0x0E; fading out keeps the height):
+  240 lines with `g_wide_t` 8 always (`TallUpdate`), so its 224 lines are where they are
+  with the bars: the portrait, lives and level name keep their place relative to the
+  screen's middle (the user, 2026-12-10: "The hud in the world map can keep its position
+  relatively to the center of the screen, only raise the hud in the levels"), and sprites,
+  layers and windows need nothing. Layer 3's pieces (`SmwWide_Layer3Pieces` gets window
+  rows 0..231 there; everything else still gets them clamped to 0..223): the 8 rows above
+  take row 0's pieces and show the tilemap row above the border's row 0, row 63 of layer
+  3's 64x64 map (VRAM 0x5BE0, empty in the game), which holds a copy of the border's plain
+  row 30 while the overworld is tall (`OwRowAbove`, put back afterwards; pieces of their
+  own there split the GPU renderer's bands at the window's top, and that row then showed
+  the map through the border); on the main map the opening is 8 rows taller (window lines 200-207 of the map,
+  only the frame's sides beside them) and the frame's bottom and the band below it are
+  drawn 8 rows lower (dy -8), down to the screen's bottom (the submap switch's black box,
+  whose HDMA window table ends at line 207, gets lines 208-215 as line 207 there; the
+  prompts' box (save, lives exchange), whose 8-bit loop also writes it into lines 209-211
+  under the SNES's band, gets no window in lines 208-215: `OwPrompt02_ExpandPromptWindow`,
+  issue 20261211-125130); on submaps (the picture stays
+  as it is: the next submap lies below) the border's own rows below the window (tile rows
+  28-29, plain) and its strips beside. The 8 more map lines are below what the SNES shows
+  (the SNES's opening ends at window line 205, the tall one at 213), and the map sheet ends
+  at y 511 (window line w shows y camera + w + 1): the main map's camera stops 8 pixels
+  higher than the SNES's, at 0x129 instead of 0x131 walking and below 0x12A instead of
+  0x132 with START's free scroll (`WIDE_OW_YMAX` in `smw_04.c`; `SmwWide_Update` also pulls
+  a camera from before down to it on the shown map: the display mode switched there, a
+  save state). Sprites, windows and the portrait come from the camera as on the SNES, so
+  nothing else moves. (Before, at the camera's lowest place the last 7-9 lines were the
+  sheet's first rows again: ocean with the top's clouds and cliff bits under the cut-off
+  cliffs, at Chocolate Island 2 and anywhere along the bottom with free scroll, issue
+  20261211-235111.)
+- **The title screen** (modes 0x03-0x0A, 2026-12-11, the user: "Make it so the title screen
+  is also full size. You'll have to adapt the border"): 240 lines like a level, but as with
+  its width only the picture is tall: the game code runs with `g_wide_t` / `g_wide_b` 0 (the
+  demo's RAM is the 256x224 demo's frame for frame: `tools/wide-pc.sh --ram-hash` with
+  `--wide 0` / `1`, 3300 frames, only the window table, the OAM buffer and the tile column
+  upload's variables differ, as before), and `SmwWide_EndFrame` gives the picture its rows
+  (`TallRows` with `g_tall_title`: the demo level's camera at y 0xC0, so 8 / 8, its own
+  lines above and below). Fading out (0x02, 0x0B) keeps the height the title's picture had,
+  not the game code's 0. Layer 3 (`TitlePieces`; screen row y shows line y + 1): the top
+  planks at picture rows 0-15 (lines 0-15, the SNES shows 1-15), the bottom planks at rows
+  224-239 (lines 208-223), the sides between them from line 16 down to line 207 with one of
+  their 16-line blocks twice (lines 97-112: rows 97-112 and 113-128); the logo, copyright line
+  and menus where they are in the window (centered on the screen with the demo's 8 / 8),
+  without the planks' rows (no layer 3 in the middle of the 7 rows under the top planks and
+  the 9 above the bottom ones: the demo level shows there); sprites with the usual OAM y rule (behind the planks, which
+  are BG3 priority 1). The opening circle at full resolution over all 240 rows (see
+  "Windows" above). Then the overworld is tall as well, so file select → map stays 240.
+  (`tools/wide-pc.sh`'s `TALL=0` build keeps the title 224 lines, its border as before.)
+- **Stays 224 lines** (bars): levels lower than 240 lines (Lunar Magic heights 0xE0) and
+  the entrance scenes (the user, 2026-12-11: "Better make those cutscenes not the
+  full height"): the castle gate, the ghost house door and the "no Yoshi" sign, the game's
+  own one-screen rooms that `LoadLevel` puts in place of a level's first room
+  (`kEntranceData_*`, camera y 0xC0), recognised by the player state of their scene, 0x0A
+  (`TallRows`), until it fades out (the room after it is tall as before). Their 16 lines
+  above were the scene's walls and sky, fine in the PC renderer; on the 3DS the top row of
+  the picture showed stray background pixels (Azahar, Iggy's Castle). 25 rooms in a
+  `tools/wide-levels.sh` survey (every castle, fortress and ghost house entrance, the sign
+  rooms), nothing else changed. Wide rooms without vertical scrolling were surveyed (2026-12-10,
+  `tools/wide-levels.sh`: 30 at y 0xC0, a few at 0): the extra rows are the level's own
+  (backgrounds, ground, pipes), so they are tall too, 8 / 8.
+  The level's modes 0x12-0x14 (preparation, fade in, level); fades out keep the height.
+- **Windows** outside the window's lines take line 1's / 224's, except the level end's
+  circle and the keyhole, which go on over all 240 rows (see "Windows" above).
+- **Renderers:** the capture (`ppu_fast.h`) keeps the window's 224 lines; `gpu_ppu.c`
+  gets `g_vt` / `g_vh` (rows above line 1, picture height) next to `g_vl` / `g_vw`, its
+  band analysis walks the 240 picture rows and reads the line `p + 1 - g_vt` clamped to
+  1..224, and the rest is converted where read (vertical scrolls `- g_vt`, sprite y,
+  mosaic anchored at line 1, mode 7 lines, the depth grid's offset, layer 3's pieces and
+  the 3D layer windows in window rows); layer 3 in and under the status bar is from its
+  own line (`Band.line3` / `l3_off`, see above); `g_vt` / `g_vh` are set whenever the game
+  is tall, also with a 256-wide picture (256x240); `video_3ds.c` places a 240-line picture
+  at y 0, centered sideways (`Video_SetPictureHeight` / `Width`); the bottom screen keeps
+  the window's 224 lines
+  (`GpuPpu_FrameWindowY`, the bottom's GpuPpu_* calls take window rows). In 3D, rows
+  without layer 3 under the bar dim the backdrop as if it were there (`Band.l3_hidden`,
+  see "Depth cues"). PC: `ppu.c`
+  under `PPU_TALL` (only `tools/wide-pc.sh` builds, the default; `TALL=0`: the old 224-line
+  build) draws the same picture, always 400x240 (224 lines in its middle where not tall): a
+  tall frame is drawn at line 224 from each line's saved registers and CGRAM.
 
 ## Luigi
 

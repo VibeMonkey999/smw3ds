@@ -123,6 +123,10 @@ uint8 Cheat_Flags(void) {
 }
 
 void Cheat_SetFlags(uint8 flags) {
+  // Debug mode starts at mode 0 when switched on or off (the game steps $1E01 with L+A
+  // even without it, so it could hold any mode).
+  if ((g_ram[kSmwRam_cheat_flags] ^ flags) & kSmwCheat_DebugMode)
+    Set(&debug_free_movement, 0);
   Set(&g_ram[kSmwRam_cheat_flags], flags);
 }
 
@@ -187,6 +191,26 @@ void Cheat_SuperSpeedStep(void) {
     player_xpos += ((int8)player_xspeed >> 4) + (tx >> 8);
   }
   HandlePlayerLevelCollision();
+}
+
+// SMW_CHEAT_DEBUG_MOVEMENT: the ROM's $00:CC86-$00:CCB8, which its BRA at $00:CC84 skips.
+// The speeds are the words at $00:CC5C, indexed by (d-pad bits) * 4 + (Y held: 2). Left+right
+// or up+down read past the table into the code at $00:CC68 (LDA $17; AND #$20), as the ROM.
+bool Cheat_DebugMovement(void) {
+  static const uint16 kSpeed[8] = { 0, 0, 2, 6, 0xFFFE, 0xFFFA, 0x17A5, 0x2029 };
+  uint8 mode = debug_free_movement;
+  if (!mode)
+    return false;
+  if (!(mode >> 1)) {  // mode 1
+    player_pmeter = 0x70;
+    timer_wait_before_cape_flight_begins = 0x70;
+    return false;
+  }
+  timer_player_hurt = 0xFF;
+  uint8 fast = (io_controller_hold1 & 0x40) ? 1 : 0;
+  player_xpos += kSpeed[(io_controller_hold1 & 3) * 2 | fast];
+  player_ypos += kSpeed[((io_controller_hold1 & 0xC) >> 1) | fast];
+  return true;
 }
 
 void Cheat_OverworldLayer1Loaded(void) {

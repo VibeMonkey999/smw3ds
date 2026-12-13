@@ -171,7 +171,8 @@ typedef struct UberSite {
   const char *name;
   uint8 need_jml;  // changed only with a JML/JSL at site or site + 3 (else: someone else's
                    // data); 2: only with a JML at site (Lunar Magic's own JSLs are there)
-  uint32 jml_to;   // changed = a JML/JSL into a hack's banks ($0E-$7D) in site..jml_to (the
+  uint32 jml_to;   // changed = a JML/JSL into a hack's banks ($0E-$7D) at an instruction of
+                   // site..jml_to (Uber_HackCallIn, 8-bit A and X/Y at the site; the
                    // code there differs between Lunar Magic versions: no orig bytes)
   uint8 rts_end;   // an RTS (1; 2: RTL) of the routine the site is in (at the site's stack) ends the run
   bool own_sram;   // runs on the hack's own SRAM (with its own save code: its file data)
@@ -360,9 +361,11 @@ static const UberSite kUberSites[] = {
   { 0xDB2D7, 7, { 0xB9, 0x2F, 0x1F, 0x3F, 0xA6, 0xA8, 0x0D }, 14, .back = { 0xDB322, 0xDB335, 0xDB2E0, 0xDB2C9 },
     .name = "dragon coin object", .need_jml = 1 },
   // A dragon coin touched (Y = the block, $2D/$2E): CPY #$2D ... the coin's sound, score and
-  // tile, to the RTS at $00F376 (only with a JML/JSL into the hack: its key saved, dram2,
-  // spesh2, jumphalf at $00F35D, jump at $00F351/$00F358).
-  { 0xF332, 0, {}, 15, 0xF377, 0, .back = { 0xF376 }, .name = "dragon coin touched", .jml_to = 0xF377, .rts_end = 1 },
+  // tile, to the RTS at $00F376 (a JML/JSL into the hack: its key saved, dram2, spesh2,
+  // jumphalf at $00F35D, jump at $00F351/$00F358; or hex edits: smwcp1, msq don't save the
+  // five coins (NOPs at $00F354), kindergarten counts them in $0DDB, ysq's fifth coin's score).
+  { 0xF332, 0, {}, 15, 0xF377, 0x56ACE3F5, .back = { 0xF376 }, .name = "dragon coin touched", .jml_to = 0xF377,
+    .rts_end = 1 },
   // The midway flag: LDA #$01 : STA $13CE : RTS (dram2, jumphalf: the level's coin keys kept
   // from there; the midway tile's way runs it inside the $00F2D8 site already).
   { 0xCA2B, 5, { 0xA9, 0x01, 0x8D, 0xCE, 0x13 }, .back = { 0xCA30 }, .name = "midway flag (dragon coins)", .need_jml = 1,
@@ -723,6 +726,66 @@ uint32 Uber_RomLong(uint32 addr) {
   return RomLong(addr) & 0x7fffff;
 }
 
+// The 65816's instruction lengths: bits 0-2 the bytes, one more with a 16-bit A (0x40) or a
+// 16-bit X/Y (0x20) (tools/cpu-decode's kDcLen, BRK and COP with their signature byte).
+static const uint8 kInsnLen[256] = {
+  0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x42, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x03, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x03, 0x02, 0x04, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x42, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x03, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x01, 0x02, 0x02, 0x02, 0x03, 0x02, 0x02, 0x02, 0x01, 0x42, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x02, 0x02, 0x02, 0x02, 0x03, 0x02, 0x02, 0x02, 0x01, 0x03, 0x01, 0x01, 0x04, 0x03, 0x03, 0x04,
+  0x01, 0x02, 0x03, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x42, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x03, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x02, 0x02, 0x03, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x42, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x03, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x22, 0x02, 0x22, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x42, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x03, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x22, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x42, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x03, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x22, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x01, 0x42, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+  0x02, 0x02, 0x02, 0x02, 0x03, 0x02, 0x02, 0x02, 0x01, 0x03, 0x01, 0x01, 0x03, 0x03, 0x03, 0x04,
+};
+
+// A JML/JSL into a hack's code (bank $0E-$7D, FastROM or not) at one of the instructions of
+// from..to (exclusive), walked one instruction after the other from `from` (its A and X/Y sizes
+// m16/x16; REP, SEP, PHP and PLP followed; the word or long pointers after a JSL to the game's
+// ExecutePtr/ExecutePtrLong, $0086DF/$0086FA, skipped where they point further into the
+// range). Only opcodes count: the game's own operand bytes can look like one (STA $4322 :
+// LDA #$00C0 at $00A7F4 has 22 43 A9 C0, "JSL $C0A943"; INC $1422 : LDA $1422 at $00F343 has
+// 22 14 AD 22).
+bool Uber_HackCallIn(uint32 from, uint32 to, bool m16, bool x16) {
+  uint8 pushed[8];
+  int np = 0;
+  for (uint32 a = from; a < to;) {
+    uint8 op = RomByte(a), v = RomByte(a + 1), l = kInsnLen[op], bank = RomByte(a + 3) & 0x7f;
+    if ((op == 0x22 || op == 0x5C) && bank >= 0x0E && bank < 0x7E)
+      return true;
+    uint32 next = a + (l & 7) + ((l & 0x40) && m16) + ((l & 0x20) && x16);
+    if (op == 0xC2) {
+      m16 |= (v & 0x20) != 0, x16 |= (v & 0x10) != 0;
+    } else if (op == 0xE2) {
+      m16 &= !(v & 0x20), x16 &= !(v & 0x10);
+    } else if (op == 0x08) {
+      if (np < 8)
+        pushed[np++] = m16 | x16 << 1;
+    } else if (op == 0x28) {
+      if (np)
+        np--, m16 = pushed[np] & 1, x16 = pushed[np] >> 1;
+    } else if (op == 0x22 && ((RomLong(a + 1) & 0x7fffff) == 0x86DF || (RomLong(a + 1) & 0x7fffff) == 0x86FA)) {
+      uint32 w = RomByte(a + 1) == 0xDF ? 2 : 3;
+      for (;;) {
+        uint32 t = w == 2 ? (from & 0xff0000) | RomByte(next) | RomByte(next + 1) << 8 : RomLong(next);
+        if (next + w > to || (t & 0x7fffff) < next + w || (t & 0x7fffff) >= to)
+          break;
+        next += w;
+      }
+    }
+    a = next;
+  }
+  return false;
+}
+
 const uint8 *Uber_SramPtr(uint32 addr) {
   Cart *cart = g_snes->cart;
   uint32 off = ((addr >> 16) & 0xf) << 15 | (addr & 0x7fff);
@@ -955,10 +1018,8 @@ void Uber_Init(void) {
     else if (us->need_jml)
       changed &= RomByte(us->site) == 0x5C || RomByte(us->site) == 0x22 || RomByte(us->site + 3) == 0x5C ||
                  RomByte(us->site + 3) == 0x22;
-    for (uint32 a = us->site; a < us->jml_to; a++) {
-      uint8 op = RomByte(a), bank = RomByte(a + 3) & 0x7f;
-      changed |= (op == 0x5C || op == 0x22) && bank >= 0x0E && bank < 0x7E;
-    }
+    if (us->jml_to)
+      changed |= Uber_HackCallIn(us->site, us->jml_to, false, false);
     if (us->jml_scan) {
       bool other = false;
       uint32 t = RomLong(us->site + 1);
@@ -985,11 +1046,8 @@ void Uber_Init(void) {
     if (kUberSites[i].site == 0x96B4)
       g_uber_own_player_gfx = g_uber_hook_on[kUber_Count + kUberR_PlayerUpload] && g_uber_hook_on[kUber_Count + kUberR_Count + i];
   // The hack's own save code: a JML/JSL into its code in the save routine, or other bytes.
-  for (uint32 a = kSaveFrom; a < kSaveTo && !(roff && *roff == '1'); a++) {
-    uint8 op = RomByte(a), bank = RomByte(a + 3) & 0x7f;
-    if ((op == 0x5C || op == 0x22) && bank >= 0x0E && bank < 0x7E)
-      g_uber_save_code = true;
-  }
+  if (!(roff && *roff == '1') && Uber_HackCallIn(kSaveFrom, kSaveTo, false, false))
+    g_uber_save_code = true;
   if (!(roff && *roff == '1') && !OffByEnv(roff, kSaveFrom) && RomCrc32(kSaveFrom, kSaveTo, 0) != kSaveCrc)
     g_uber_save_code = true;
   // Not code there (storks: BRK): the hack doesn't save that way; the C game's save stays.

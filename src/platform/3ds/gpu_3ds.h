@@ -83,6 +83,7 @@ void Video_PresentGpuLeft(enum DisplayMode mode, C3D_Tex *tex, float v_top, floa
 void Video_PresentGpu(enum DisplayMode mode, C3D_Tex *tex, C3D_Tex *tex_right, float v_top,
                       float v_bottom, u8 brightness);
 void Video_SetPictureWidth(int w);  // the next pictures' width in their texture (256; widescreen: up to 400)
+void Video_SetPictureHeight(int h);  // ... and height (224; the widescreen mode's tall view: 240)
 bool Video_StereoOn(void);  // this frame draws both eyes (3D in use: setting on, slider up)
 
 // Packs a color for citro3d constant colors (C3D_TexEnvColor etc.): 0xAABBGGRR.

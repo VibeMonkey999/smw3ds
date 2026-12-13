@@ -20,10 +20,10 @@ enum {
   kSamplesPerBuf = 534,  // one SNES frame of audio at 32 kHz (same block size as upstream)
   // Buffers of one block each (16.7 ms): one playing, the others queued ahead. 4 (up to
   // ~67 ms ahead), AddmusicK hacks too: a deeper queue (6, ~100 ms) for them was proposed
-  // for the Old 3DS crackling (v1.0.28; Q19) but not measured on hardware, and it makes
+  // for the Old 3DS crackling but not measured on hardware, and it makes
   // sound effects up to 33 ms later, so the default stays until a hardware test decides
-  // (coordinator, 2026-12-05). Audio_SetBufferSetting tries others (a SOUND page row in
-  // test builds until 1.1.0; not in the menu now).
+  // (coordinator, 2026-12-05). Audio_SetBufferSetting tries others (once a SOUND page
+  // row in test builds; not in the menu now).
   kAudioBufCount = 4,
   kAudioBufCountAmk = 4,
   kAudioBufMax = 8,

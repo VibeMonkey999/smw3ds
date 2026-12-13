@@ -41,6 +41,8 @@ cheats still apply between frames).
 | INVINCIBLE | Enemies and hazards don't hurt; pits, lava and crushing still kill | flag `kSmwCheat_Invincible` (4); `DamagePlayer_Hurt` returns at once; on Yoshi, the two knock-off routines (`01f668`, `02a473`) return too, as with star power |
 | MOON JUMP | Holding B or A in the air keeps rising | flag `kSmwCheat_MoonJump` (8); after `HandlePlayerPhysics_InAir` |
 | SUPER SPEED | The player covers twice the ground sideways each frame | flag `kSmwCheat_SuperSpeed` (0x20); see below |
+| DEBUG MODE | The game's own debug code, which the ROM skips: in a level, hold L and press A to step through off → flight always full → free movement → off; paused, SELECT exits any level as beaten (B too: secret exit); map tiles can be left in any direction; SELECT+Up cycles the power-up; SELECT on the map changes Yoshi's color; L+R (+Up) replays (skips) a castle cutscene; time running out doesn't kill | flag `kSmwCheat_DebugMode` (0x40); mode in `debug_free_movement` `0x1E01`; see below |
+| DEBUG CONTROLS | Only shown while DEBUG MODE is on: the debug controls on the bottom screen while playing | setting `cheat_debug_controls` (smw.ini `DebugControls`); see below |
 
 The ON/OFF cheats are one flags byte, `$7F:9C7D` (`kSmwRam_cheat_flags`), in RAM that no
 game code uses, next to upstream's `kSmwRam_my_flags` (`0x19C7C`). Small hooks in the game
@@ -68,6 +70,75 @@ deeper for a wall (`player_xspeed = 0`), and at full run (0x30, 3 px/frame) a do
 goes 6 px into a tile. Not while walking on walls (`player_wall_walk_status`: X speed
 moves vertically there). Top speed is 6 px/frame (P-speed, 0x30 × 2), under half a tile,
 so walls hold and the camera keeps up.
+
+**Debug mode.** SMW's `PlayerState00` ($00:CC68) still has Nintendo's debug code. Holding
+L and pressing A steps `$1E01` through 0, 1, 2 (the retail game does this too), but a
+`BRA` at $00:CC84 skips the code that uses it (the SMW Randomizer's devmode patches it
+into a `BEQ`, F0 35). `SMW_CHEAT_DEBUG_MOVEMENT()` runs that skipped code in C
+(`Cheat_DebugMovement`, the ROM's $00:CC86-$00:CCB8) while the cheat is on:
+- mode 1: P-meter and the cape's take-off timer full every frame (`player_pmeter`,
+  `timer_wait_before_cape_flight_begins` = 0x70): run at full speed at once; with the
+  cape, fly as long as you like;
+- mode 2: free movement. The d-pad moves Mario 2 px a frame (6 with Y) through anything,
+  he is invincible (`timer_player_hurt` = 0xFF; that indexes the hurt blink's table at
+  $00:E292 past its end, and the ROM byte there, $00:E2B1 = 0xB3, draws him every frame:
+  no blinking. `SMW_ROM_TABLE` reads it, so the port draws him too instead of reading
+  neighbouring C data, which hid him), and the rest of
+  `PlayerState00` is skipped (no physics, collision or pits). The speeds are the words at
+  $00:CC5C; left+right or up+down read past that table into the code at $00:CC68 as the
+  ROM does (0x17A5 / 0x2029 pixels).
+
+There's no on-screen sign of the mode, as in the ROM. Switching the cheat on or off sets
+the mode back to 0. The randomizer's devmode (`Rando_DevFly`) is the same code for ROMs
+that patch the `BRA` themselves.
+
+Debug mode also turns on the game's other debug features, as Nintendo's localization
+prototype of SMW (US English, debug on) has them. The retail
+ROM still has all of their code, turned off with one or two bytes:
+- **Exit any level:** paused, holding SELECT leaves any level as beaten (the normal exit;
+  B held too: the secret exit), and the map runs its event. Retail lets only a beaten
+  level be left, with no exit credited (`$00:A267 BPL`), and a `BRA` at $00:A272 skips the
+  code that credits the exit; the prototype has NOPs in both places. Hook in
+  `GameMode14_InLevel`'s pause code (`smw_00.c`), shared with the randomizer's `dev_exit`.
+- **Leave a map tile in any direction:** on the map, a level tile can be left in any
+  direction, also the ones its exits haven't opened yet (a path not revealed yet is
+  walked as in the prototype). Retail checks `ow_level_tile_settings` there; the
+  prototype jumps past that check (its $04:9250 JMP, three NOPs at $04:9291 in retail).
+  Hook in `smw_04.c`, shared with the randomizer's `dev_roam`.
+- **No ways back recorded:** walking onto a tile doesn't open the way back on it
+  (`ow_level_tile_settings |= dir ^ 2` in `OwProcess04_PlayerIsMoving`; the prototype's
+  JMP at $04:9664, three NOPs at $04:96A5 in retail), so walking anywhere adds nothing to
+  the save. A tile first reached with debug mode on can then only be left by its opened
+  exits once the cheat is off (turn it on again to walk away).
+- **Power-up cycle:** in a level, SELECT with Up held gives the next power-up (small, big,
+  cape, fire, small) instead of dropping the item. Retail `BRA` at $00:C576 (the prototype
+  `BEQ`). Hook in `GameMode14_InLevel_00C47E`'s SELECT check.
+- **Yoshi color on the map:** SELECT on controller 1 (2) steps Mario's (Luigi's)
+  `players_has_yoshi`: none, yellow, blue, red, green, none; he comes along into the next
+  level. Retail `BRA` at $04:824B (the prototype `BEQ`). Hook at the top of
+  `GameMode0E_ShowOverworld_Bank04`.
+- **Castle cutscenes:** L+R held loads the cutscene again, L+R+Up the next one (castles
+  1-7, then 8 = the ending), as at $00:9508 (retail `AND #$00`, the prototype `AND #$30`;
+  upstream's C leaves the code out). Hook in `GameMode19_Cutscene_GameMode1BEntry`.
+- **No time-out death:** the timer stops at 000 and Mario lives (the prototype has NOPs
+  for retail's `JSL DamagePlayer_Kill` at $00:8E6B). Hook in `UpdateStatusBarCounters`.
+
+**Debug controls on screen.** The DEBUG CONTROLS row, under DEBUG MODE and only while it
+is on, keeps the bottom screen lit while playing with the controls for where the game is:
+in a level (L+A with the mode now, free movement, SELECT+Up, the exit, the timer), on the
+map (walking, SELECT with Yoshi's color now) or in a castle's cutscene (L+R, L+R+Up with
+the castle now); before the game, where they work. `Cheats_DebugHelp` (cheats_3ds.c)
+gives the text, its place changes in game modes $14, $0E and $19 (castles 1-7) only, so
+fades keep the last; menu_3ds.c draws it as a peek that doesn't time out (as the DEBUG
+page's LIVE stats, which come first) and redraws when the text changes. Messages show
+small under it. Test: `HELP=1 tools/emu-test.sh debugproto` (any PART).
+
+Tests: `tools/emu-test.sh debugmode` (flight, exit), `debugroam` (map directions),
+`debugproto` (`PART=level`: power-ups and the timer; `PART=map`: Yoshi colors;
+`PART=cutscene`: L+R / L+R+Up), each with `DEBUG=0` to compare.
+
+The randomizer's fourth devmode patch, every path shown on the map, isn't in the prototype
+(the same code as retail at all four sites), so it isn't part of debug mode.
 
 **Saved power-up?** SMW's SRAM save does **not** store power-up, item box, Yoshi or lives;
 the save buffer (`ow_save_buffer` `0x1F49`) only copies the progress block
@@ -139,6 +210,8 @@ Invincible = off
 MoonJump = off
 SuperSpeed = on
 LockItemBox = off
+DebugMode = off
+DebugControls = off
 PowerUp = 02
 ItemBox = 01
 Yoshi = 0A

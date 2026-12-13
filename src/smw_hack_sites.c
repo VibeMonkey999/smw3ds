@@ -25,7 +25,7 @@ typedef struct HackSite {
   uint16 len;       // the game's bytes from the site the run goes through (the JML/JSL and the
                     // leftover bytes after it; a routine: all of it) before it is back in the game
   uint8 rts_end;    // an RTS (1; 2: RTL) of the routine the site is in ends the run
-  bool routine;     // a JML/JSL into the hack anywhere in site..site+len, not only at the site:
+  bool routine;     // a JML/JSL into the hack at any instruction of site..site+len, not only at the site:
                     // the C runs the routine there (site..len) as a whole
   uint32 back[4];   // where the game's code goes on after it (others are reported once)
   const char *name;
@@ -175,9 +175,8 @@ bool Hack_SitesInit(void) {
       listed = v == hs->site;
       p = *e ? e + 1 : e;
     }
-    bool hooked = Hijacked(hs->site);
-    for (uint32 a = hs->site; hs->routine && a < hs->site + hs->len; a++)
-      hooked |= Hijacked(a);
+    // (a routine: at its instructions only, not in their operands: Uber_HackCallIn)
+    bool hooked = Hijacked(hs->site) || (hs->routine && Uber_HackCallIn(hs->site, hs->site + hs->len, hs->m16, hs->x16));
     if (!listed && hooked)
       g_hs_on |= 1ull << i, n++;
   }

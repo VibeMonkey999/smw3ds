@@ -29,9 +29,8 @@ your PC.
 ## Each release
 
 1. `VERSION` holds X.Y.Z. In `CHANGELOG.md`, the heading of the changes since the last
-   release must name that same version when you tag: rename `## [1.1.0] - Unreleased` to
-   the version in `VERSION` (it may have moved on, e.g. `1.1.2`) and the date,
-   `## [1.1.2] - 2026-12-20`. Commit.
+   release must name that same version when you tag: rename `## [X.Y.Z] - Unreleased` to
+   the version in `VERSION` and the date, e.g. `## [X.Y.Z] - 2027-01-20`. Commit.
 2. Tag and push the tag: `git tag vX.Y.Z && git push origin main vX.Y.Z`. The workflow
    fails at once if the tag isn't `v` + `VERSION`. A few minutes later the draft is on the
    repository's Releases page.

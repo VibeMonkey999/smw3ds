@@ -131,6 +131,7 @@ static struct {
   bool rom_row_focus;   // ...and the picker closed: CHANGE ROM keeps the cursor (PageGame)
   char debug[kMenuDebugLines][kMenuDebugCols + 1];
   char debug_shown[kMenuDebugLines][kMenuDebugCols + 1];
+  int help_id;          // DEBUG CONTROLS: the text drawn (DebugHelp.id)
   int debug_next;
   uint64_t draw_max;
   aptHookCookie apt_cookie;
@@ -830,6 +831,17 @@ static bool LiveStats(void) {
   return g_settings.debug_live;
 }
 
+// Hidden with DEBUG CONTROLS on (CHEATS page, DEBUG MODE on): the screen stays lit with
+// the debug controls; the LIVE stats come first.
+static bool HelpShown(void) {
+  return !LiveStats() && Cheats_DebugHelpOn();
+}
+
+// Hiding the menu keeps the screen lit (a peek that doesn't time out).
+static bool StaysLit(void) {
+  return LiveStats() || Cheats_DebugHelpOn();
+}
+
 bool Menu_StatsShown(void) {
   bool menu_shown = M.state == kMenu_Open || M.state == kMenu_Live;
   return (M.page == kPage_Debug && menu_shown) || (Bare() && LiveStats());
@@ -842,8 +854,8 @@ static bool Bare(void) {
 }
 
 static void BareMessage(void) {
-  if (LiveStats()) {
-    // Under the stats, small.
+  if (LiveStats() || HelpShown()) {
+    // Under the stats or the debug controls, small.
     BareClear(0, kMenuRuleBottom, kUiW, kUiH - kMenuRuleBottom);
     if (M.msg[0])
       Ui_Text((kUiW - Ui_TextWidth(M.msg, 1)) / 2, kMsgY + 5, M.msg, UI_RGB(248, 208, 0), 1);
@@ -857,11 +869,32 @@ static void BareMessage(void) {
     Ui_Text((kUiW - Ui_TextWidth(lines[i], 2)) / 2, kUiH / 2 - n * 12 + i * 24 + 4, lines[i], UI_RGB(248, 208, 0), 2);
 }
 
+// DEBUG CONTROLS: a title, where the game is, each control (the buttons large, what they
+// do small under them), a note; above the message line (kMenuRuleBottom).
+static void DrawDebugHelp(void) {
+  DebugHelp h;
+  Cheats_DebugHelp(&h);
+  M.help_id = h.id;
+  const uint16_t yellow = UI_RGB(248, 208, 0), white = UI_RGB(255, 255, 255), dim = UI_RGB(184, 184, 184);
+  Ui_Text((kUiW - Ui_TextWidth("DEBUG MODE", 2)) / 2, 8, "DEBUG MODE", yellow, 2);
+  if (h.where[0])
+    Ui_Text((kUiW - Ui_TextWidth(h.where, 1)) / 2, 30, h.where, dim, 1);
+  int y = 48;
+  for (int i = 0; i < h.n; i++, y += 32) {
+    Ui_Text(16, y, h.key[i], yellow, 2);
+    Ui_Text(16, y + 18, h.what[i], white, 1);
+  }
+  if (h.note)
+    Ui_Text((kUiW - Ui_TextWidth(h.note, 1)) / 2, y + 4, h.note, dim, 1);
+}
+
 static void BareDraw(void) {
   BareClear(0, 0, kUiW, kUiH);
   if (LiveStats())
     for (int i = 0; i < kMenuDebugLines; i++)
       DrawDebugLine(i);
+  else if (HelpShown())
+    DrawDebugHelp();
   BareMessage();
 }
 
@@ -1098,7 +1131,7 @@ void Menu_Hide(void) {
     M.capture = kCapture_None;
   }
   M.confirm_frames = 0;
-  M.state = LiveStats() ? kMenu_Peek : kMenu_Hidden;  // (LIVE stats: stays a peek)
+  M.state = StaysLit() ? kMenu_Peek : kMenu_Hidden;  // (LIVE stats, DEBUG CONTROLS: stays a peek)
   M.redraw = true;
   Backlight(M.state == kMenu_Peek || ScreenLitWhilePlaying());
   Audio_SetPaused(false);
@@ -1388,7 +1421,7 @@ bool Menu_Update(uint32_t down, uint32_t held) {
       else
         Menu_Open();
       M.ignore_touch = true;  // this touch only opens the menu
-    } else if (M.state == kMenu_Peek && --M.peek_frames <= 0 && !LiveStats()) {
+    } else if (M.state == kMenu_Peek && --M.peek_frames <= 0 && !StaysLit()) {
       M.state = kMenu_Hidden;
       M.redraw = true;
       Backlight(ScreenLitWhilePlaying());
@@ -1471,6 +1504,12 @@ bool Menu_Update(uint32_t down, uint32_t held) {
     }
   }
   UpdateBackground(true);
+  if (Bare() && HelpShown()) {  // the debug controls for where the game is now
+    DebugHelp h;
+    Cheats_DebugHelp(&h);
+    if (h.id != M.help_id)
+      M.redraw = true;
+  }
   if (M.redraw) {
     M.redraw = false;
     M.footer_dirty = false;

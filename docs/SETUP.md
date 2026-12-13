@@ -268,7 +268,8 @@ pinned version, downloaded to `.tools/` on first use) through a small headless f
 `tools/emu/retro_harness.c`. No window opens. It presses buttons on a fixed schedule and
 writes to `.tools/emu-run/out/`:
 
-- `frame_NNNNN.png`: both screens (top 400×240 above bottom 320×240)
+- `frame_NNNNN.png`: both screens (top 400×240 above bottom 320×240), pixel-exact: the
+  harness undoes the core's one-row shift
 - `sheet.png`: all screenshots in one labelled image
 - `audio.wav`: everything the game played; `log.txt`: the emulator's log and audio levels
 

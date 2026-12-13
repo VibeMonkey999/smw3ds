@@ -69,6 +69,8 @@
 // --rom FILE: also load the ROM and run the original game code next to the C code,
 // comparing RAM every frame (upstream's compare mode; mismatches print to stdout).
 // --theirs (with --rom): run and draw only the original ROM code.
+// --submap-switch MAP: the overworld's map switch from map MAP (1: Yoshi's Island, 0: the
+// main map) to the other one, after Mario stood still on it for a second.
 // --fly: the first level after the overworld plays a scripted cape flight (test_level.h).
 // --trace-player: print Mario's pose, cape image and flight phase per frame to stderr.
 // --pin-player WX,WY: inside levels Mario is held at that window position with a star,
@@ -154,12 +156,65 @@
 // The picture's width: 256, or the widest view in a PPU_WIDE build (--wide N shows N more
 // pixels on each side, in the middle of it).
 enum { kPicW = 256 + 2 * kPpuExtraLeftRight };
+// The picture's height: 224, or 240 in a PPU_TALL build (the tall view; 224 lines in the
+// middle of it where the game's view isn't tall).
+#ifdef PPU_TALL
+enum { kPicH = 240 };
+#else
+enum { kPicH = 224 };
+#endif
 #ifdef PPU_WIDE
 void PpuSetExtraSideSpace(Ppu *ppu, int left, int right);
 static int wide = 1;  // --wide 0: the game's widescreen setting off
 static int wide_from = -1;
 static struct { int frame, on; } wide_at[16];  // --wide-at F:V: the setting set to V before frame F
 static int nwide_at;
+// --trace-spawns: every sprite loaded from the level's sprite list while a level plays, on
+// the first frame it runs (status 8+): where it is in the view (stderr "spawn ..."), and
+// a count of those that start inside it at the end ("in view": its 16x16 box's middle
+// inside the picture; "snes": inside the SNES's 256x224 window too, where the SNES itself
+// would have shown it). For widescreen sprite loading (issue 20261211, late spawns).
+extern uint8 *g_sprites_load_status;
+static bool g_trace_spawns;
+static uint8 g_ts_prev_load[128], g_ts_fresh[12];  // (entry + 1 per slot, 0: none)
+static int g_ts_total, g_ts_in_view, g_ts_snes;
+static void TraceSpawns_Before(void) {
+  memcpy(g_ts_prev_load, g_sprites_load_status, 128);
+}
+static void TraceSpawns_After(int frame) {
+  const uint8 *r = g_snes->ram;
+  if (r[0x100] != 0x14) {  // (a room's first sprites, loaded while it fades in: only listed)
+    memset(g_ts_fresh, 0, sizeof(g_ts_fresh));
+    for (int i = 0; i < 128; i++)
+      if (!g_ts_prev_load[i] && g_sprites_load_status[i])
+        fprintf(stderr, "loadspawn %d entry %d\n", frame, i);
+    return;
+  }
+  for (int i = 0; i < 128; i++)
+    if (!g_ts_prev_load[i] && g_sprites_load_status[i])
+      for (int k = 0; k < 12; k++)
+        if (r[0x14C8 + k] && r[0x161A + k] == i)
+          g_ts_fresh[k] = i + 1;
+  int cam = r[0x1A] | r[0x1B] << 8, camy = r[0x1C] | r[0x1D] << 8;
+  for (int k = 0; k < 12; k++) {
+    if (!g_ts_fresh[k] || r[0x14C8 + k] < 8)
+      continue;
+    int wx = (int16)((r[0xE4 + k] | r[0x14E0 + k] << 8) - cam) + 8;
+    int wy = (int16)((r[0xD8 + k] | r[0x14D4 + k] << 8) - camy) + 8;
+    bool in = wx >= -g_wide_l && wx < 256 + g_wide_r && wy >= -g_wide_t && wy < 224 + g_wide_b;
+    bool snes = wx >= 0 && wx < 256 && wy >= 0 && wy < 224;
+    g_ts_total++, g_ts_in_view += in, g_ts_snes += in && snes;
+    fprintf(stderr, "spawn %d entry %d id %02x slot %d wx %d wy %d l %d r %d dir %d%s%s\n", frame,
+            g_ts_fresh[k] - 1, r[0x9E + k], k, wx - 8, wy - 8, g_wide_l, g_wide_r, r[0x55],
+            in ? " IN_VIEW" : "", in && snes ? " SNES_WINDOW" : "");
+    if (in)  // what holds the other slots
+      for (int j = 0; j < 12; j++)
+        if (j != k && r[0x14C8 + j])
+          fprintf(stderr, "  slot %d id %02x status %02x wx %d wy %d\n", j, r[0x9E + j], r[0x14C8 + j],
+                  (int16)((r[0xE4 + j] | r[0x14E0 + j] << 8) - cam), (int16)((r[0xD8 + j] | r[0x14D4 + j] << 8) - camy));
+    g_ts_fresh[k] = 0;
+  }
+}
 #endif
 static bool g_no_sprites;  // --no-sprites: frames without sprites (comparing backgrounds of runs whose sprites differ)
 
@@ -167,6 +222,32 @@ static bool g_no_sprites;  // --no-sprites: frames without sprites (comparing ba
 #include "ppu_fast.h"
 #endif
 #include "test_level.h"
+
+// --submap-switch MAP: the first time Mario stands still on overworld map MAP (1: Yoshi's
+// Island, 0: the main map) for a second, he's put on its exit to the other one and the map
+// switch starts as when he walks onto it (as TEST_SUBMAP=1's TestSubmap_BeforeFrame, both ways).
+void HandleOverworldPathExits(void);
+void OwPrompt01_InitializeOwPrompt_04F407(void);
+static void TestSubmapSwitch_BeforeFrame(uint8 *ram, int map) {
+  static int t, done;
+  if (done || ram[0x100] != 0x0E || ram[0x13D9] != 3 || ram[0x1F11] != map) {
+    t = 0;
+    return;
+  }
+  if (++t < 60)
+    return;
+  done = 1;
+  int x = map ? 0x48 : 0x28, y = map ? 0x10 : 0x140;  // (kOwExitSource_049964 in smw_04.c)
+  ram[0x1F17] = x, ram[0x1F18] = x >> 8, ram[0x1F19] = y, ram[0x1F1A] = y >> 8;
+  HandleOverworldPathExits();
+  ram[0x1B9E] = 1;
+  OwPrompt01_InitializeOwPrompt_04F407();
+  ram[0x1B8C] = 0;
+  ram[0x701] = 0, ram[0x702] = 0;
+  ram[0x1B8D] = 0x00, ram[0x1B8E] = 0x70;
+  ram[0x1B8F] = 0x00, ram[0x1B90] = 0x54;
+  ram[0x13D9] = 10;
+}
 
 void InitializeNormalSpriteRAMTables(uint8 k);
 
@@ -421,8 +502,8 @@ static int g_dump_x, g_dump_w = kPicW;  // the columns of the picture that DumpP
 static void DumpPpm(const char *path, const uint8 *p, size_t pitch) {
   FILE *f = fopen(path, "wb");
   if (!f) return;
-  fprintf(f, "P6\n%d 224\n255\n", g_dump_w);
-  for (int y = 0; y < 224; y++)
+  fprintf(f, "P6\n%d %d\n255\n", g_dump_w, kPicH);
+  for (int y = 0; y < kPicH; y++)
     for (int x = g_dump_x; x < g_dump_x + g_dump_w; x++) {
       uint32 v = *(const uint32 *)(p + y * pitch + x * 4);
 #ifdef PPU_PIXEL_RGBA8
@@ -518,7 +599,7 @@ int main(int argc, char **argv) {
   const char *dump_dir = ".";
   bool timing = false, modes = false, dump_ppu = false, apu_hash = false, ram_hash = false, pure_rom = false;
   const char *wav_path = NULL;
-  int level = -1, powerup = -1, ow_trans = -1, exit_how = -1;
+  int level = -1, powerup = -1, ow_trans = -1, exit_how = -1, submap_switch = -1;
   bool trace_player = false, fly = false, theirs = false;
   bool trace_wide = false;
   const char *rom_path = NULL;
@@ -589,6 +670,8 @@ int main(int argc, char **argv) {
       level = (int)strtol(argv[++i], NULL, 0);
     } else if (!strcmp(argv[i], "--exit") && i + 1 < argc) {  // TestExit_BeforeFrame's `how` (test_level.h)
       exit_how = atoi(argv[++i]);
+    } else if (!strcmp(argv[i], "--submap-switch") && i + 1 < argc) {  // TestSubmapSwitch_BeforeFrame
+      submap_switch = atoi(argv[++i]);
     } else if (!strcmp(argv[i], "--ow") && i + 1 < argc) {  // main map, on that translevel's tile (test_level.h)
       ow_trans = (int)strtol(argv[++i], NULL, 0);
     } else if (!strcmp(argv[i], "--powerup") && i + 1 < argc) {
@@ -602,6 +685,8 @@ int main(int argc, char **argv) {
 #ifdef PPU_WIDE
     } else if (!strcmp(argv[i], "--trace-wide")) {  // per frame: the view and BG1/BG2/BG3 scroll (stderr)
       trace_wide = true;
+    } else if (!strcmp(argv[i], "--trace-spawns")) {  // sprites loaded from the level's list: where they start (stderr)
+      g_trace_spawns = true;
 #endif
     } else if (!strcmp(argv[i], "--pin-player") && i + 1 < argc) {
       if (sscanf(argv[++i], "%d,%d", &pin_x, &pin_y) != 2) Die("bad --pin-player");
@@ -759,6 +844,8 @@ int main(int argc, char **argv) {
       TestLevel_BeforeFrame(g_snes->ram, level);
     if (ow_trans >= 0)
       TestOverworld_BeforeFrame(g_snes->ram, ow_trans);
+    if (submap_switch >= 0)
+      TestSubmapSwitch_BeforeFrame(g_snes->ram, submap_switch);
     if (exit_how >= 0)
       TestExit_BeforeFrame(g_snes->ram, exit_how);
     if (powerup >= 0)
@@ -854,7 +941,15 @@ int main(int argc, char **argv) {
 #ifdef DSP_WRITE_LOG
     g_dsp_log_in_frame = 2;
 #endif
+#ifdef PPU_WIDE
+    if (g_trace_spawns)
+      TraceSpawns_Before();
+#endif
     RtlRunFrame(input | (g_input_file ? 3u : 1u) << 30);  // --input: both pads plugged in, as in the reference
+#ifdef PPU_WIDE
+    if (g_trace_spawns)
+      TraceSpawns_After(frame);
+#endif
 #ifdef DSP_WRITE_LOG
     g_dsp_log_in_frame = 0;
 #endif
@@ -875,9 +970,11 @@ int main(int argc, char **argv) {
       KeepMineAfterFrame();
 #ifdef PPU_WIDE
     if (trace_wide)
-      fprintf(stderr, "wide %d l %d r %d cam %d bg1 %d bg2 %d bg3 %d owl %d pcx %d\n", frame, g_wide_l, g_wide_r,
+      fprintf(stderr, "wide %d l %d r %d cam %d bg1 %d bg2 %d bg3 %d owl %d pcx %d t %d b %d camy %d mode %d nmi %d\n",
+              frame, g_wide_l, g_wide_r,
               g_snes->ram[0x1A] | g_snes->ram[0x1B] << 8, g_my_ppu->hScroll[0], g_my_ppu->hScroll[1],
-              g_my_ppu->hScroll[2], g_wide_ow_l, g_wide_portrait_cx);
+              g_my_ppu->hScroll[2], g_wide_ow_l, g_wide_portrait_cx, g_wide_t, g_wide_b,
+              (int16)(g_snes->ram[0x1C] | g_snes->ram[0x1D] << 8), g_snes->ram[0x100], g_snes->ram[0xD9B]);
 #endif
     if (trace_player) {
       const uint8 *r = g_snes->ram;
@@ -929,7 +1026,7 @@ int main(int argc, char **argv) {
     audio_seconds += (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
     if (wav) memcpy(wav + (size_t)frame * 534 * 2, audio, sizeof(audio));
 
-    fprintf(out, "%d %016llx", frame, (unsigned long long)HashFrame(pixels, 224, kPicW * 4));
+    fprintf(out, "%d %016llx", frame, (unsigned long long)HashFrame(pixels, kPicH, kPicW * 4));
     if (apu_hash)
       fprintf(out, " a%016llx", (unsigned long long)HashApu(g_snes->apu));
     if (ram_hash)
@@ -1031,6 +1128,10 @@ int main(int argc, char **argv) {
   if (g_dsp_log && fclose(g_dsp_log) != 0)
     Die("writing the DSP log failed");
   g_dsp_log = NULL;
+#endif
+#ifdef PPU_WIDE
+  if (g_trace_spawns)
+    fprintf(stderr, "spawns %d in view %d (inside the SNES's window too: %d)\n", g_ts_total, g_ts_in_view, g_ts_snes);
 #endif
   return 0;
 }

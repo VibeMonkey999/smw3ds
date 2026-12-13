@@ -348,6 +348,20 @@ void GameMode0E_ShowOverworld_Bank04() {  // 048241
   int16 v5;
   uint8 v15;
 
+  // Debug mode: SELECT on controller x steps players_has_yoshi[x]: none, 4, 6, 8, A, none.
+  // The retail ROM skips it with a BRA at $04:824B (the prototype has BEQ).
+  if (SMW_CHEAT_ON(kSmwCheat_DebugMode)) {
+    for (int x = 1; x >= 0; x--) {
+      if ((&io_controller_press1_copyp1)[x] & 0x20) {
+        uint8 c = players_has_yoshi[x] + 2;
+        if (c < 4)
+          c = 4;
+        if (c >= 0x0B)
+          c = 0;
+        players_has_yoshi[x] = c;
+      }
+    }
+  }
   sub_485A7();
   OwTileAnimations();
   if (misc_color_of_palace_switch_pressed1) {
@@ -463,7 +477,10 @@ LABEL_53:
 void GameMode0E_ShowOverworld_UpdateMainMapFreeScrollingPosition(uint8 k, uint8 a) {  // 048415
   int v2 = a >> 1;
   uint16 v3 = kOwOffsetsFreeScrolling_048211[v2] + *(uint16 *)((int8 *)&mirror_current_layer1_xpos + k);
-  if (__CFSHL__uint16(kOwOffsetsFreeScrolling_048211[v2] ^ (v3 - kOwOffsetsFreeScrollMax_048221[v2]))) {
+  uint16 max = kOwOffsetsFreeScrollMax_048221[v2];
+  if (v2 == 5 || v2 == 7)
+    max = WIDE_OW_YMAX(max);  // (widescreen: the tall view's 8 more map lines below)
+  if (__CFSHL__uint16(kOwOffsetsFreeScrolling_048211[v2] ^ (v3 - max))) {
     *(uint16 *)((int8 *)&mirror_current_layer1_xpos + k) = v3;
     *(uint16 *)((int8 *)&mirror_current_layer2_xpos + k) = v3;
   }
@@ -999,10 +1016,13 @@ LABEL_18:;
       }
       goto LABEL_63;
     }
+    // Debug mode cheat / randomizer devmode: a level tile can be left in any direction, not
+    // only the open ones. Nintendo's localization prototype jumps past this check (its
+    // $04:9250 JMP); the retail ROM has three NOPs in its place ($04:9291).
 #ifdef SMW_RANDOMIZER
-    if ((uint8)ow_tile_player_is_standing_on != 0x82 && !(RANDO_ON && g_rando_ow.dev_roam)) {  // devmode: $04:9291
+    if ((uint8)ow_tile_player_is_standing_on != 0x82 && !(RANDO_ON && g_rando_ow.dev_roam) && !SMW_CHEAT_ON(kSmwCheat_DebugMode)) {
 #else
-    if ((uint8)ow_tile_player_is_standing_on != 0x82) {
+    if ((uint8)ow_tile_player_is_standing_on != 0x82 && !SMW_CHEAT_ON(kSmwCheat_DebugMode)) {
 #endif
 //      r6w = 0;
       v10 = ow_level_tile_settings[ow_level_number_of_each_tiletbl[r4w]] & (uint8)v10 & 0xF;
@@ -1267,7 +1287,9 @@ LABEL_42:
 #endif
         *(uint16 *)&io_sound_ch3 = 35;
       }
-      if ((uint8)ow_tile_player_is_standing_on != 130) {
+      // Debug mode: not with free walking on (the prototype's JMP at $04:9664, three NOPs at
+      // $04:96A5 in retail), so walking anywhere doesn't add ways back to the save.
+      if ((uint8)ow_tile_player_is_standing_on != 130 && !SMW_CHEAT_ON(kSmwCheat_DebugMode)) {
 //        r6w = 0;
         *(uint16 *)&ow_level_tile_settings[ow_level_number_of_each_tiletbl[r4w]] |= kBitTable_Bank04[(uint16)((uint8)v19 ^ 2) >> 1];
       }
@@ -1365,8 +1387,11 @@ void OwProcess04_PlayerIsMoving_04983F() {  // 04983f
       uint16 v3 = (v1 ? r2w : r0w) - 128;
       if ((v3 & 0x8000) == 0) {
         int v5 = v2 >> 1;
-        if (v3 >= kOw_MaxRangeForScrollWalking_049416[v5 + 2])
-          v3 = kOw_MaxRangeForScrollWalking_049416[v5 + 2];
+        uint16 max = kOw_MaxRangeForScrollWalking_049416[v5 + 2];
+        if (v1)
+          max = WIDE_OW_YMAX(max);  // (widescreen: the tall view's 8 more map lines below)
+        if (v3 >= max)
+          v3 = max;
       } else {
         int v4 = v2 >> 1;
         if (v3 < kOw_MaxRangeForScrollWalking_049416[v4])
@@ -1809,6 +1834,13 @@ void SubmapSwitchProcess06_EndWindowHDMA() {  // 04db18
     v2 += 2;
     v3 -= 2;
   } while (v3);
+#ifdef SMW_WIDESCREEN
+  // The tall view: the opening reaches 8 lines lower (SmwWide_Layer3Pieces), and so does the
+  // box (lines 208-215 as line 207, the table's last; the SNES's frame covers them).
+  if (g_wide_t | g_wide_b)
+    for (int i = 416; i < 432; i += 2)
+      *(uint16 *)&misc_hdmawindow_effect_table[i] = *(uint16 *)&misc_hdmawindow_effect_table[414];
+#endif
   mirror_bg1_and2_window_mask_settings = 51;
   mirror_object_and_color_window_settings = 51;
   mirror_hdmaenable = 0x80;
@@ -2736,6 +2768,15 @@ void OwPrompt02_ExpandPromptWindow() {  // 04f415
       v3 -= 2;
       v2 -= 2;
     } while (v2 >= 0);
+#ifdef SMW_WIDESCREEN
+    // The loop's 8-bit v3 goes past 0 when the box is nearly open, and the ROM writes the box
+    // into lines 209-211 too, under the band below the frame. In the tall view the main map's
+    // band is drawn 8 lines lower (SmwWide_Layer3Pieces) and the map showed there with a
+    // black bar: lines 208-215 get no window (issue 20261211-125130).
+    if (WIDE_TALL && (g_wide_ow_l | g_wide_ow_r))
+      for (int i = 416; i < 432; i += 2)
+        misc_hdmawindow_effect_table[i] = 0xFF, misc_hdmawindow_effect_table[i + 1] = 0;
+#endif
     palettes_background_color = 0;
     mirror_bg1_and2_window_mask_settings = 34;
     mirror_object_and_color_window_settings = 32;

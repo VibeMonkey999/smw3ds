@@ -75,8 +75,9 @@ that made them.
 - Runs at full speed on **Old and New 3DS / 2DS** (New 3DS models use the faster CPU mode).
 - **Three display modes** for the 400×240 top screen: *Original* (256×224, pixel for
   pixel), *Stretched* (fills the screen, optional smoothing) and *Widescreen* (the default:
-  the game shows more of the level to the sides, still pixel for pixel; screens that can't
-  be widened are shown as Original).
+  the game fills the whole 400×240 screen, showing more of the level to the sides and 8
+  lines more above and below, still pixel for pixel; screens that can't be widened are
+  shown as Original).
 - **Stereoscopic 3D** for all gameplay, in the style of Nintendo's *3D Classics*: the
   backgrounds, the play layer, sprites and blocks each get their own depth. The 3D slider
   sets the strength; background dimming and blur can be turned off.
@@ -88,7 +89,8 @@ that made them.
   *2 PLAYER GAME* is still there.
 - **Bottom-screen menu** (tap the touch screen; the game pauses): display and 3D options,
   sound volumes, button remapping, 10 save-state slots with undo, a cheat menu (power-ups,
-  item box, Yoshi colours, lives, unlock all levels, level select, and more), menu themes
+  item box, Yoshi colours, lives, unlock all levels, level select, the game's own hidden
+  debug mode, and more), menu themes
   (the *LEVEL* theme shows the current level's background live on the bottom screen) and
   a debug page with performance numbers.
 - **Faithful game logic**, inherited from snesrev/smw, which can check itself against the

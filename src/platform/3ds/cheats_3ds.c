@@ -261,6 +261,94 @@ static void SectionPlayer(void) {
   FlagRow("INVINCIBLE", kSmwCheat_Invincible);
   FlagRow("MOON JUMP", kSmwCheat_MoonJump);
   FlagRow("SUPER SPEED", kSmwCheat_SuperSpeed);
+  // The game's own debug code (the ROM skips it): in a level, L+A steps through its modes
+  // (off, flight always full, free movement).
+  bool debug = (s->cheat_flags & kSmwCheat_DebugMode) != 0;
+  if (Menu_RowChoice("DEBUG MODE", debug ? "ON" : "OFF", kRowValueColor, NULL) != kRow_None) {
+    SetCheatSetting(kSmwCheat_DebugMode, !debug);
+    Menu_ShowMessage(debug ? "DEBUG MODE OFF" : "IN A LEVEL: HOLD L, PRESS A");
+  }
+  // Only with DEBUG MODE on: its controls on this screen while playing (menu_3ds.c).
+  if (debug && Menu_RowChoice("DEBUG CONTROLS", s->cheat_debug_controls ? "ON" : "OFF", kRowValueColor, NULL) != kRow_None) {
+    s->cheat_debug_controls = !s->cheat_debug_controls;
+    Settings_Changed();
+    Menu_Redraw();
+    Menu_ShowMessage(s->cheat_debug_controls ? "SHOWN ON THIS SCREEN WHILE PLAYING" : "DEBUG CONTROLS OFF");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DEBUG CONTROLS (menu_3ds.h)
+
+bool Cheats_DebugHelpOn(void) {
+  return g_settings.cheat_debug_controls && (g_settings.cheat_flags & kSmwCheat_DebugMode);
+}
+
+// Where the help is for: it changes only in a level, on the map, in a castle's cutscene
+// or before the game (title, file select), so the fades between them keep the last.
+enum { kHelp_Other, kHelp_Level, kHelp_Map, kHelp_Cutscene };
+
+void Cheats_DebugHelp(DebugHelp *h) {
+  static int where = kHelp_Other;
+  uint8 castle = g_ram[0x13C6];  // misc_currently_active_boss_end_cutscene
+  if (g_game_mode == 0x14)
+    where = kHelp_Level;
+  else if (g_game_mode == 0x0E)
+    where = kHelp_Map;
+  else if (g_game_mode == 0x19 && castle >= 1 && castle <= 7)
+    where = kHelp_Cutscene;
+  else if (g_game_mode < 0x0B)
+    where = kHelp_Other;
+  memset(h, 0, sizeof(*h));
+  int now = 0;
+  switch (where) {
+  case kHelp_Level: {
+    static const char *const kModes[3] = { "OFF", "FLIGHT", "FREE MOVE" };
+    uint8 mode = g_ram[0x1E01];  // debug_free_movement (0-2; the game keeps it there)
+    now = mode;
+    h->where = "IN A LEVEL";
+    h->key[0] = "L+A";
+    snprintf(h->what[0], 40, "NEXT MODE (NOW: %s)", mode < 3 ? kModes[mode] : "?");
+    h->key[1] = "D-PAD, Y";
+    snprintf(h->what[1], 40, "FREE MOVE: FLY, Y FASTER");
+    h->key[2] = "SELECT+UP";
+    snprintf(h->what[2], 40, "NEXT POWER-UP");
+    h->key[3] = "START, SELECT";
+    snprintf(h->what[3], 40, "EXIT AS BEATEN (+B: SECRET EXIT)");
+    h->n = 4;
+    h->note = "TIME RUNNING OUT DOESN'T KILL";
+    break;
+  }
+  case kHelp_Map: {
+    uint8 yoshi = g_ram[0x0DBA + (g_ram[0x0DB3] & 1)];  // players_has_yoshi: the current player's
+    static const char *const kColors[6] = { "NONE", "?", "YELLOW", "BLUE", "RED", "GREEN" };
+    now = yoshi;
+    h->where = "ON THE MAP";
+    h->key[0] = "D-PAD";
+    snprintf(h->what[0], 40, "LEAVE A LEVEL ANY WAY");
+    h->key[1] = "SELECT";
+    if (!(yoshi & 1) && yoshi <= 10 && yoshi != 2)
+      snprintf(h->what[1], 40, "NEXT YOSHI (NOW: %s)", kColors[yoshi >> 1]);
+    else
+      snprintf(h->what[1], 40, "NEXT YOSHI (NOW: %02X)", yoshi);
+    h->n = 2;
+    break;
+  }
+  case kHelp_Cutscene:
+    now = castle;
+    h->where = "CASTLE CUTSCENE";
+    h->key[0] = "L+R";
+    snprintf(h->what[0], 40, "PLAY IT AGAIN");
+    h->key[1] = "L+R+UP";
+    snprintf(h->what[1], 40, castle < 7 ? "NEXT CASTLE (NOW: %d)" : "THE ENDING (NOW: CASTLE %d)", castle);
+    h->n = 2;
+    break;
+  default:
+    h->where = "";
+    h->note = "IN A LEVEL, ON THE MAP, IN CUTSCENES";
+    break;
+  }
+  h->id = where << 8 | now;
 }
 
 static void LevelName(uint8 level, char *name, size_t size) {

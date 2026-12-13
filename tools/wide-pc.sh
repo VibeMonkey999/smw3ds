@@ -13,22 +13,28 @@
 # runs in parallel), as PNG and together on sheet.png if Pillow is installed, else PPM.
 # WIDE_ASSETS=FILE: another smw_assets.dat, e.g. a Lunar Magic hack's (converted with
 # tools/assets-compile/'s CLI, --lenient); the build has the 3DS's Lunar Magic flags.
+# The picture is 400x240 as on the 3DS's top screen (PPU_TALL, docs/ARCHITECTURE.md "Tall
+# view"): 240 rows where the game's view is tall, else 224 in the middle with black bars.
+# TALL=0: the renderer without the tall view, 400x224 (its own build: obj224/, wide_pc224).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${WIDE_DIR:-$ROOT/.tools/wide}"  # WIDE_DIR=...: another build and output directory (parallel work)
 RUN="${OUT_DIR:-$OUT/out}"
 ASSETS="${WIDE_ASSETS:-$ROOT/dist/romfs/smw_assets.dat}"
 "$ROOT/tools/make-data.sh" --if-missing  # the game data from the ROM
-mkdir -p "$OUT/obj" "$RUN"
+if [ "${TALL:-1}" = 1 ]; then OBJ="$OUT/obj" BIN="$OUT/wide_pc" TALL_FLAGS=(-DPPU_TALL)
+else OBJ="$OUT/obj224" BIN="$OUT/wide_pc224" TALL_FLAGS=(); fi
+mkdir -p "$OBJ" "$RUN"
 if [ "${NO_BUILD:-0}" != 1 ]; then
   CFLAGS=(-O2 -g -fno-strict-aliasing -w -DPPU_PIXEL_RGBA8 -DRTL_APU_QUEUE_LOCK
-          -DSMW_WIDESCREEN -DPPU_WIDE=144 -DSMW_FIX_UPSTREAM_BUGS -DSMW_LM_NEWER -DSMW_LM_OLD -DSMW_LM_HARDENING -DSMW_UBERASM
+          -DSMW_WIDESCREEN -DPPU_WIDE=144 "${TALL_FLAGS[@]}"
+          -DSMW_FIX_UPSTREAM_BUGS -DSMW_LM_NEWER -DSMW_LM_OLD -DSMW_LM_HARDENING -DSMW_UBERASM -DSMW_AMK
           ${WIDE_CFLAGS:-}
           -I"$ROOT" -I"$ROOT/src" -I"$ROOT/src/platform/3ds" -I"$ROOT/src/platform/3ds/include")
   objs=()
   for f in "$ROOT"/src/*.c "$ROOT"/src/snes/*.c "$ROOT"/smb1/*.c "$ROOT"/smbll/*.c "$ROOT/tools/ppu-check/ppu_check.c"; do
     case "$(basename "$f")" in main.c|config.c|opengl.c|glsl_shader.c) continue ;; esac
-    o="$OUT/obj/$(basename "${f%.c}").o"
+    o="$OBJ/$(basename "${f%.c}").o"
     if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ "$0" -nt "$o" ] || \
        [ -n "$(find "$ROOT/src" -name '*.h' -newer "$o" -print -quit)" ]; then
       cc -c "${CFLAGS[@]}" "$f" -o "$o" &
@@ -36,7 +42,7 @@ if [ "${NO_BUILD:-0}" != 1 ]; then
     objs+=("$o")
   done
   wait
-  cc -o "$OUT/wide_pc" "${objs[@]}" -lm
+  cc -o "$BIN" "${objs[@]}" -lm
 fi
 [ $# -gt 0 ] || exit 0
 frames=$1; shift
@@ -49,7 +55,7 @@ if [ "${PLAY:-0}" = 1 ]; then
   PRESSES+=(--press right:1700-1720 --press a:1860-1868)
 fi
 rm -f "$RUN"/frame_* "$RUN"/hashes.txt "$RUN"/sheet.png
-"$OUT/wide_pc" "$ASSETS" "$frames" "$RUN/hashes.txt" --dump-dir "$RUN" "${PRESSES[@]}" "$@"
+"$BIN" "$ASSETS" "$frames" "$RUN/hashes.txt" --dump-dir "$RUN" "${PRESSES[@]}" "$@"
 python3 - "$RUN" <<'PY' || true
 import sys, glob, os
 from PIL import Image

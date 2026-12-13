@@ -40,7 +40,7 @@ def frames(key):
     if len(fs) < 3:
         return None
     ims = [Image.open(os.path.join(d, f)).convert('RGB') for f in fs[:3]]
-    top = ims[1].crop((72, 8, 328, 232))
+    top = ims[1].crop((72, 0, 328, 240))  # (the window's 256 columns; all 240 rows: the tall view, or 224 between bars)
     return (top,) + tuple(im.crop((40, 240, 360, 480)) for im in ims)
 
 rows = []
@@ -65,7 +65,7 @@ for page in range(0, len(rows), 5):
     for i, (key, name, (top, idle, game, sound)) in enumerate(chunk):
         y = HEAD + GAP + i * RH
         d.text((GAP, y + 2), f"{name}   [{key}]", fill=(255, 220, 80), font=FONT)
-        sheet.paste(top, (xs[0], y + LAB + 8))
+        sheet.paste(top, (xs[0], y + LAB))
         sheet.paste(idle, (xs[1], y + LAB))
         sheet.paste(game, (xs[2], y + LAB))
         sheet.paste(sound, (xs[3], y + LAB))

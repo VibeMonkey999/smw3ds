@@ -1509,7 +1509,7 @@ LABEL_12:
     goto LABEL_12;
   }
   spr_yspeed[k] = 0;
-  if ((uint8)(player_xpos - GetSprXPos(k) + 64) < 0x80) {
+  if (WIDE_SEL((uint8)(player_xpos - GetSprXPos(k) + 64) < 0x80, (uint16)(player_xpos - GetSprXPos(k) + 64) < 0x80)) {
     ++spr_table00c2[k];
     spr_decrementing_table1540[k] = 64;
   }
@@ -3364,7 +3364,7 @@ void Spr0A0_ActivateBowserBattle_DrawItemBox() {  // 03b44f
     do {
       OamEnt *oam = get_OamEnt(oam_buf, v1);
       oam->xpos = kSpr0A0_ActivateBowserBattle_ItemBoxXPos[v0];
-      oam->ypos = kSpr0A0_ActivateBowserBattle_ItemBoxYPos[v0];
+      oam->ypos = WIDE_HUD_Y(kSpr0A0_ActivateBowserBattle_ItemBoxYPos[v0]);  // (the tall view: at the screen's top, as the item)
       oam->charnum = 67;
       oam->flags = kSpr0A0_ActivateBowserBattle_ItemBoxProp[v0];
       sprites_oamtile_size_buffer[v1 >> 2] = 2;

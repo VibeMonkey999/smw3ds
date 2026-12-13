@@ -2461,7 +2461,7 @@ void GiveTimeBonusAndBonusStars_Return() {  // 05cfe9
 const uint8 *GetSpriteListPtr() {
 #ifdef SMW_LM_HARDENING
   // A pointer outside the hack's sprite data (e.g. the game's Chocolate Island 2 lists, $07:D7E5..,
-  // with the bank of a hack's own list: JUMP's sublevels before v1.0.52): an empty list.
+  // with the bank of a hack's own list: JUMP's sublevels in an older converter): an empty list.
   static const uint8 kNoSprites[2] = { 0, 0xff };
   const uint8 *p = kLvlSprBlob(Load24(ptr_sprite_list_data));
   return p ? p : kNoSprites;

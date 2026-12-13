@@ -1,6 +1,44 @@
 # Changelog
 All notable changes to Super Mario World 3DS, newest first; you need your own Super Mario World ROM to play (see [docs/SETUP.md](docs/SETUP.md)).
-1.1.0 is the first release with ready-made builds. The version before it that was made public, 1.0.5, was published as source code only; the changes below are those since 1.0.5.
+1.1.0 is the first release with ready-made builds. The version before it that was made public, 1.0.5, was published as source code only; the 1.1.0 changes below are those since 1.0.5.
+
+## [1.2.0] - 2026-12-13
+The headline of this release is the **tall widescreen view**: in the *Widescreen* display
+mode the game now fills all 240 lines of the top screen, not only its width. It also
+unlocks the debug features Nintendo left in the game.
+
+### Added
+- **Widescreen fills the whole screen.** Levels show 8 more lines of the game above and
+  below, still pixel for pixel (no more black bars at the top and bottom), with the
+  status bar at the top of the screen as on a TV. The overworld, the title screen (demo,
+  file and player select) and rooms that stay 256 wide (entrances, Yoshi's House, bonus
+  rooms, the bosses' rooms) fill the 240 lines too; castle and ghost house entrance
+  scenes stay as they were. Works in 3D.
+- **DEBUG MODE** cheat (CHEATS page): the debug code Nintendo left in the game, which the
+  retail ROM skips. In a level, hold L and press A to step through always-full cape
+  flight and free movement (d-pad, Y faster, invincible); paused, SELECT exits any level
+  as beaten (with B: the secret exit); map tiles can be left in any direction;
+  SELECT+Up cycles the power-up; SELECT on the map changes Yoshi's colour; L+R replays a
+  castle cutscene (L+R+Up: the next one); the timer running out doesn't kill. These are
+  the debug features that are switched on in Nintendo's localization prototype of the
+  game. The **DEBUG CONTROLS** row under it lists the controls for where you are on the
+  bottom screen while playing.
+
+### Fixed
+- Widescreen: falling spikes (Roy's Castle, Vanilla and Valley Fortress), Rip Van Fish,
+  Chucks, jumping Piranha Plants and pipe Lakitus react at the same distance as on a SNES
+  (some reacted too early with the wider view).
+- Widescreen: enemies that had to wait for a free sprite slot (Cheese Bridge Area's saws,
+  Forest of Illusion 2) no longer appear inside the screen.
+- Widescreen: walking from Yoshi's Island onto the main map no longer makes Mario's
+  portrait in the map border disappear for a moment.
+- 3D: a status bar piece's edges no longer show as a black line next to TIME (Iggy's
+  Castle, right eye).
+- Hacks: two of the game's own routines were wrongly detected as patched by a hack in
+  every ROM; hacks that edited the dragon coin routine run their own code there again.
+
+### Known issues
+- The known issues of 1.1.0 still apply (see its section in CHANGELOG.md).
 
 ## [1.1.0] - 2026-12-09
 The headline of this release is **ROM hack support**: Super Mario World hacks made with

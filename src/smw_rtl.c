@@ -94,8 +94,8 @@ void SmwDrawPpuFrame(void) {
 
   int trigger = g_snes->vIrqEnabled ? g_snes->vTimer + 1 : -1;
 #ifdef SMW_WIDESCREEN
-  // A wide level's lines before the IRQ are the status bar (rows 0 .. trigger - 1).
-  g_wide_hud_rows = ((g_wide_l | g_wide_r) && trigger > 0) ? trigger : 0;
+  // A wide or tall level's lines before the IRQ are the status bar (rows 0 .. trigger - 1).
+  g_wide_hud_rows = ((g_wide_l | g_wide_r | g_wide_t | g_wide_b) && trigger > 0) ? trigger : 0;
 #endif
 
   for (int i = 0; i <= 224; i++) {

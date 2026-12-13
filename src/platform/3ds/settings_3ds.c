@@ -202,6 +202,7 @@ static const struct { uint8_t flag; const char *name; } kCheatIniFlags[] = {
   { kSmwCheat_InfiniteTime, "StopTime" }, { kSmwCheat_InfiniteLives, "InfiniteLives" },
   { kSmwCheat_Invincible, "Invincible" }, { kSmwCheat_MoonJump, "MoonJump" },
   { kSmwCheat_SuperSpeed, "SuperSpeed" }, { kSmwCheat_ItemBoxLock, "LockItemBox" },
+  { kSmwCheat_DebugMode, "DebugMode" },
 };
 enum { kNumCheatIniFlags = sizeof(kCheatIniFlags) / sizeof(kCheatIniFlags[0]) };
 
@@ -365,6 +366,8 @@ static void ApplyLine(Settings *s, const char *section, const char *key, const c
       s->cheat_lives = IniInt(v, s->cheat_lives, 1, 99);
     else if (!strcasecmp(key, "GoTo"))
       s->cheat_goto = !strcasecmp(v, "none") ? -1 : IniHex(v, s->cheat_goto, 0, 255);
+    else if (!strcasecmp(key, "DebugControls"))
+      s->cheat_debug_controls = IniBool(v, s->cheat_debug_controls);
     for (int i = 0; i < kNumCheatIniFlags; i++)
       if (!strcasecmp(key, kCheatIniFlags[i].name)) {
         bool on = IniBool(v, (s->cheat_flags & kCheatIniFlags[i].flag) != 0);
@@ -515,6 +518,8 @@ static void WriteIni(void) {
   for (int i = 0; i < kNumCheatIniFlags; i++)
     Append(&buf, &len, &cap, "%s = %s\n", kCheatIniFlags[i].name,
            s->cheat_flags & kCheatIniFlags[i].flag ? "on" : "off");
+  Append(&buf, &len, &cap, "# With DebugMode on: its controls on the bottom screen while playing\n"
+         "DebugControls = %s\n", s->cheat_debug_controls ? "on" : "off");
   Append(&buf, &len, &cap, "# The values last picked: hex, but Lives in decimal (1-99); ItemBox is also\n"
          "# the value LockItemBox keeps\nPowerUp = %02X\nItemBox = %02X\nYoshi = %02X\nLives = %d\n",
          s->cheat_power, s->cheat_item, s->cheat_yoshi, s->cheat_lives);

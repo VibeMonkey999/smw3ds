@@ -248,6 +248,39 @@ static void WritePng(const char *path, const uint8_t *rgb, unsigned w, unsigned 
   free(z);
 }
 
+// Azahar's software renderer (LoadFBToScreenInfo in renderer_software.cpp) reads each
+// screen column of a framebuffer one pixel too far: `pixel_stride - x` instead of
+// `pixel_stride - 1 - x`. So screen row r shows the framebuffer's row r - 1, and row 0
+// shows row 239 of the next column (the next 240-pixel line in memory): the picture one
+// row low, a line of its last row at the top. Checked 2026-12-11 with 1-pixel markers on
+// both screens: row 0 -> 1, row 239 of column x -> row 0 of column x - 1, columns exact.
+// A real 3DS shows the framebuffer as written. This moves each screen's rows back up:
+// row 239 of a column is row 0 of the column to its left; column 0's row 239 is never read
+// by the core (repeated from row 238). Only the default layout (top 400x240 above the
+// bottom's 320x240, centred). HARNESS_RAW_FB=1: the core's picture as it is.
+static void FixScreenRows(uint8_t *rgb, unsigned w, unsigned x0, unsigned y0, unsigned sw, unsigned sh) {
+  size_t stride = (size_t)w * 3;
+  for (int x = (int)(x0 + sw) - 1; x >= (int)x0; x--) {  // right to left: row 0 of x - 1 still the core's
+    uint8_t *col = rgb + y0 * stride + (size_t)x * 3;
+    for (unsigned r = 0; r + 1 < sh; r++)
+      memcpy(col + r * stride, col + (r + 1) * stride, 3);
+    const uint8_t *last = x > (int)x0 ? col - 3 : col + (sh - 2) * stride;
+    memcpy(col + (sh - 1) * stride, last, 3);
+  }
+}
+
+static void FixCoreRows(uint8_t *rgb, unsigned w, unsigned h) {
+  static int raw = -1;
+  if (raw < 0) {
+    const char *e = getenv("HARNESS_RAW_FB");
+    raw = e && *e && strcmp(e, "0") != 0;
+  }
+  if (raw || w != 400 || h != 480)
+    return;
+  FixScreenRows(rgb, w, 0, 0, 400, 240);     // top screen
+  FixScreenRows(rgb, w, 40, 240, 320, 240);  // bottom screen
+}
+
 static void VideoRefresh(const void *data, unsigned w, unsigned h, size_t pitch) {
   g_last_w = w, g_last_h = h;
   if (!data) {  // frame dupe
@@ -277,6 +310,7 @@ static void VideoRefresh(const void *data, unsigned w, unsigned h, size_t pitch)
       }
     }
   }
+  FixCoreRows(rgb, w, h);
   VideoWrite(rgb, w, h);
   if (want) {
     char path[1024];

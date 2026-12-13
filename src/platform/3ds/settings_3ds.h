@@ -68,6 +68,7 @@ typedef struct Settings {
   uint8_t cheat_flags;
   int cheat_power, cheat_item, cheat_yoshi, cheat_lives;
   int cheat_goto;          // GO TO: the level gone to last (level number), -1 none
+  bool cheat_debug_controls;  // DEBUG CONTROLS: with DEBUG MODE on, its controls on this screen while playing
   // Where the game data came from (picker_3ds.c): a ROM's path ("sdmc:/roms/smw.sfc"),
   // kSettingsRomBuiltIn, kSettingsRomDataFile, or "" (not picked yet: the first source
   // found, as before the picker).
@@ -76,7 +77,7 @@ typedef struct Settings {
 #define kSettingsRomBuiltIn "built-in"   // smw_assets.dat inside the program (RomFS)
 #define kSettingsRomDataFile "data-folder"  // smw_assets.dat in the data folder
 // The cheats that are settings (the ON/OFF rows of the CHEATS page).
-enum { kCheatSettingFlags = 0x3F };
+enum { kCheatSettingFlags = 0x7F };
 enum { kMenuPages = 7 };
 
 extern Settings g_settings;

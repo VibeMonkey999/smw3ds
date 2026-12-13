@@ -259,6 +259,8 @@ typedef struct UberExec {
 } UberExec;
 bool Uber_Exec(UberExec *e);  // false: it didn't return (stopped, reported)
 uint32 Uber_RomLong(uint32 addr);  // a long pointer in the hack's ROM
+// A JML/JSL into the hack's banks at an instruction of from..to (A, X/Y sizes at from).
+bool Uber_HackCallIn(uint32 from, uint32 to, bool m16, bool x16);
 // The hack's SRAM at a LoROM SRAM address (banks $70-$7D/$F0-$FF, $0000-$7FFF): the C game's
 // 2 KB below that, the rest the hack's own (its header's size; HDMA tables there), or NULL.
 const uint8 *Uber_SramPtr(uint32 addr);

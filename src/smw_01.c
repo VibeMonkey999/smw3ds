@@ -839,7 +839,9 @@ void ProcessNormalSprites() {  // 01808c
   for (int8 i = 11; i >= 0; --i) {
     spr_current_slotid = i;
     ProcessNormalSprites_GetNormalSpriteOAMIndexAndDecrementTimers(i);
+    WIDE_SPRITE_BEGIN(i);  // (its tiles below the window at OAM y 0xF1..0xFF: smw_wide.c)
     ProcessNormalSprites_HandleSprite(i);
+    WIDE_SPRITE_END(i);
 #ifdef SMW_LM_NEWER
     i = LmNewer_SpriteLoopX(i);  // the X a Lunar Magic 3.40+ hook leaves (lm_newer_ow.c)
 #endif
@@ -1895,7 +1897,8 @@ void Spr01C_BulletBill(uint8 k) {  // 018fe7
     CheckPlayerAndNormalSpriteCollisions(k);
   }
   SubOffscreen_Bank01_Entry1(k);
-  if ((uint8)(spr_ypos_lo[k] - mirror_current_layer1_ypos) >= 0xF0)
+  if (!WIDE_VIEW_Y((uint8)(spr_ypos_lo[k] - mirror_current_layer1_ypos) < 0xF0,
+                   WIDE_WY8(spr_ypos_lo[k] - mirror_current_layer1_ypos), 0, 0xF0))
     spr_current_status[k] = 0;
   if (spr_decrementing_table1540[k])
     SprStatus09_Stunned_BulletBillEntry(k);
@@ -2773,6 +2776,8 @@ void GenericGFXRtDraw2Tiles16x16sStacked_019DA9(uint8 k, uint8 j, uint8 r0) {  /
   sprites_oamtile_size_buffer[v5 + 64] = v6;
   sprites_oamtile_size_buffer[v5 + 65] = v6;
   GenericGFXRtMoveTileOffscreenVertically(k, v5);
+  WIDE_OAM_TOP16(v5 + 64, WIDE_WY(GetSprYPos(k)));  // (the tall view: tiles at window y -16, smw_wide.h)
+  WIDE_OAM_TOP16(v5 + 65, WIDE_WY(GetSprYPos(k)) + 16);
 }
 
 void GenericGFXRtDraw2Tiles16x16sStacked_UpsideDown(uint8 k) {  // 019dd9
@@ -2876,6 +2881,7 @@ void GenericGFXRtDraw1Tile16x16_019F0F(uint8 k, uint8 r4) {  // 019f0f
   v1 >>= 2;
   sprites_oamtile_size_buffer[v1 + 64] = WIDE_SPR_XBITS(v3) | 2;
   GenericGFXRtMoveTileOffscreenVertically(v3, v1);
+  WIDE_OAM_TOP16(v1 + 64, WIDE_WY(GetSprYPos(k)));  // (the tall view: a tile at window y -16, smw_wide.h)
 }
 
 void SprStatus0B_Carried(uint8 k) {  // 019f71
@@ -2910,6 +2916,7 @@ LABEL_9:
     HandleHeldPBalloonAndInLakituCloudMovement(k);
     SprStatus0B_Carried_01A0B1(k);
     get_OamEnt(oam_buf, spr_oamindex[k])[64].ypos = -16;
+    WIDE_OAM_TOP((spr_oamindex[k] >> 2) + 64, 0);  // (hidden, not at window y -16: smw_wide.h)
     return;
   }
   HandleNormalSpriteLevelCollision(k);
@@ -5036,7 +5043,8 @@ void Spr020_Magic(uint8 k) {  // 01bc38
     spr_table15f6[k] = kSpr020_Magic_Palettes[(counter_global_frames >> 2) & 3];
     Spr020_Magic_Draw(k);
     SubOffscreen_Bank01_Entry1(k);
-    if ((uint8)(spr_ypos_lo[k] - mirror_current_layer1_ypos) >= 0xE0)
+    if (!WIDE_VIEW_Y((uint8)(spr_ypos_lo[k] - mirror_current_layer1_ypos) < 0xE0,
+                     WIDE_WY8(spr_ypos_lo[k] - mirror_current_layer1_ypos), 0, 0xE0))
       spr_current_status[k] = 0;
   } else {
     io_sound_ch1 = 1;
@@ -8413,8 +8421,10 @@ uint8 Spr035_Yoshi_01EF18(uint8 k) {  // 01ef18
   GenericGFXRtDraw1Tile16x16(k);
   SetSprYPos(k, old_y);
   uint8 v7 = r14;
-  if ((r15 & 0x80) != 0)
+  if ((r15 & 0x80) != 0) {
     get_OamEnt(oam_buf, r14)[64].ypos = -16;
+    WIDE_OAM_TOP((r14 >> 2) + 64, 0);  // (hidden, not at window y -16: smw_wide.h)
+  }
   uint8 v8 = spr_table00c2[k];
   if (!v8) {
     if ((counter_local_frames & 0x30) == 0) {

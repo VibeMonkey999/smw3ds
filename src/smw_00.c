@@ -438,6 +438,7 @@ void SmwRunOneFrameOfGame_Internal() {
 }
 
 void ResetSpritesFunc(int wh) {
+  WIDE_OAM_TOP_FORGET(wh);  // (the tall view's tiles above the window, smw_wide.h)
 #ifdef SMW_UBERASM
   if (!wh && Uber_OamClear())  // JSL $7F8000: the hack's own routine there (its power-on code's)
     return;
@@ -949,7 +950,9 @@ void UpdateStatusBarCounters() {  // 008e1a
           !(counter_timer_ones | (uint8)(counter_timer_tens | counter_timer_hundreds)))
         misc_status_bar_tilemap[55] = 0xFF;
 #endif
-      if (!(counter_timer_ones | (uint8)(counter_timer_tens | counter_timer_hundreds)))
+      // Debug mode: the localization prototype has NOPs for this JSL ($00:8E6B).
+      if (!(counter_timer_ones | (uint8)(counter_timer_tens | counter_timer_hundreds)) &&
+          !SMW_CHEAT_ON(kSmwCheat_DebugMode))
         DamagePlayer_Kill();
     }
   }
@@ -1108,7 +1111,7 @@ void UpdateStatusBarCounters_DrawItemBoxItem() {  // 009079
     uint8 v1 = r1;
     OamEnt *oam = get_OamEnt(oam_buf, r1);
     oam->xpos = 120 + WIDE_CX;
-    oam->ypos = 15;
+    oam->ypos = WIDE_HUD_Y(15);  // (the tall view: at the status bar's place)
     oam->flags = r0 | 0x30;
     oam->charnum = SMW_ROM_TABLE(kUpdateStatusBarCounters_ItemBoxItemTile, 4, player_current_item_box - 1, 0x8DFA);
     sprites_oamtile_size_buffer[v1 >> 2] = 2;
@@ -1429,6 +1432,17 @@ void GameMode19_Cutscene_GameMode1BEntry() {  // 0094fd
   if (misc_currently_active_boss_end_cutscene == 8) {
     GameMode1B_EndingCinema_Bank0C();
   } else {
+    // Debug mode: $00:9508, which the retail ROM turns off with AND #$00 (the prototype
+    // has AND #$30): L+R held loads this cutscene again, with Up the next one (1-8, 8 is
+    // the ending), and the frame ends there.
+    if (SMW_CHEAT_ON(kSmwCheat_DebugMode) && (io_controller_hold2 & 0x30) == 0x30) {
+      if (io_controller_hold1 & 8) {
+        uint8 c = misc_currently_active_boss_end_cutscene + 1;
+        misc_currently_active_boss_end_cutscene = c < 9 ? c : 1;
+      }
+      misc_game_mode = 0x18;
+      return;
+    }
     GameMode19_Cutscene_0CC97E();
     uint16 v1 = mirror_current_layer1_xpos;
     uint16 v0 = mirror_current_layer1_ypos;
@@ -2615,6 +2629,9 @@ LABEL_16:;
   if (l3s) {
     uint8 v6 = r0 + l3s - 1;
     LoadStripeImage_UploadToVRAM(GetLayer3ImagePtr(v6));
+#ifdef SMW_WIDESCREEN
+    SmwWide_Layer3Image(v6);  // (the tall view's lines below the window, smw_wide.h)
+#endif
   }
 }
 
@@ -2812,15 +2829,20 @@ void GameMode14_InLevel() {  // 00a1da
     Uber_Run(kUber_LevelMain);  // a hack's UberASM level code ($00A242)
 #endif
     if (flag_pause) {
+      // Debug exit: SELECT exits any level as beaten, B held: the secret exit. On in Nintendo's
+      // localization prototype ($00:A264/$00:A26F NOPs); the retail ROM only lets a beaten
+      // level be left and skips the code with a BRA. Debug mode cheat, randomizer devmode.
+      if (SMW_CHEAT_ON(kSmwCheat_DebugMode)
 #ifdef SMW_RANDOMIZER
-      if (RANDO_ON && g_rando_ow.dev_exit) {  // devmode: select exits any level, B: secret
+          || (RANDO_ON && g_rando_ow.dev_exit)
+#endif
+          ) {
         if ((io_controller_hold1 & 0x20) != 0 && (int8)misc_exit_level_action <= 0) {
           misc_exit_level_action = flag_got_midpoint = (io_controller_hold1 & 0x80) ? 2 : 1;
           ++counter_enemy_rollcall_screen;
           misc_game_mode = 11;
         }
       } else
-#endif
       if ((io_controller_hold1 & 0x20) != 0 && UBER_PAUSE_EXIT(ow_level_tile_settings[ow_level_number_lo] & 0x80) && (int8)misc_exit_level_action <= 0) {
         misc_exit_level_action = 0x80;
         ++counter_enemy_rollcall_screen;
@@ -4214,8 +4236,16 @@ LABEL_11:
       }
     }
     GameMode14_InLevel_HandlePlayerState();
-    if ((io_controller_press1 & 0x20) != 0)
-      DropReservedItem();
+    if ((io_controller_press1 & 0x20) != 0) {
+      // Debug mode: with Up held, the next power-up (0-3) instead of the drop; the retail
+      // ROM skips it with a BRA at $00:C576 (the prototype has BEQ).
+      if (SMW_CHEAT_ON(kSmwCheat_DebugMode) && (io_controller_hold1 & 8)) {
+        uint8 p = player_current_power_up + 1;
+        player_current_power_up = p < 4 ? p : 0;
+      } else {
+        DropReservedItem();
+      }
+    }
   }
   blocks_note_block_bounce_flag = 0;
 }
@@ -4598,6 +4628,9 @@ void UpdateHDMAWindowBuffer_IrisInOnPlayerEntry(uint8 a, HdmaPtrs hptr) {  // 00
 }
 
 void UpdateHDMAWindowBuffer_KeyholeEntry(HdmaPtrs hptr, uint8 r0, uint8 r1) {  // 00ca88
+#ifdef SMW_WIDESCREEN
+  uint8 cy = r1;
+#endif
   uint16 v1 = 2 * (2 * r1 - 1);
   uint16 v2 = 0;
   while (r1 >= timer_hdmawindow_scaling_factor) {
@@ -4637,6 +4670,9 @@ void UpdateHDMAWindowBuffer_KeyholeEntry(HdmaPtrs hptr, uint8 r0, uint8 r1) {  /
       break;
   } while (--r1);
 LABEL_21:
+#ifdef SMW_WIDESCREEN
+  SmwWide_FineWindows(hptr.r4, hptr.r6, r0, cy);  // (the shape at full resolution)
+#endif
   mirror_hdmaenable = 0x80;
 }
 
@@ -4657,6 +4693,8 @@ void PlayerState00() {  // 00cc68
   if (RANDO_ON && g_rando_ow.dev_fly && Rando_DevFly())
     return;
 #endif
+  if (SMW_CHEAT_DEBUG_MOVEMENT())  // debug mode cheat: the ROM's $00:CC86 instead of its BRA
+    return;
   if (timer_end_level) {
     PlayerState00_HandleEndOfLevel();
   } else {
@@ -5926,8 +5964,12 @@ LABEL_18:
   if (v5 == 28)
     v11 += 2;
   player_on_screen_pos_y = v11;
+  // The hurt blink. A timer over 0x7F (debug mode's free movement sets 0xFF every frame)
+  // indexes past the table: the SNES reads the next ROM bytes ($00:E2B1 = 0xB3, the player
+  // drawn every frame), not neighbouring C data.
   if (!timer_player_hurt ||
-      player_freeze_player_flag | (uint8)(flag_sprites_locked | timer_player_hurt & kPlayerGFXRt_DATA_00E292[timer_player_hurt >> 3])) {
+      player_freeze_player_flag | (uint8)(flag_sprites_locked | timer_player_hurt &
+          SMW_ROM_TABLE(kPlayerGFXRt_DATA_00E292, 16, timer_player_hurt >> 3, 0x00E292))) {
     uint8 v12 = -56;
     if (v5 == 67)
       v12 = -24;
@@ -6011,7 +6053,7 @@ uint8 PlayerGFXRt_00E45D(uint8 j, uint8 r4, uint8 r5, uint8 r6) {  // 00e45d
 #else
       uint16 v5 = kPlayerGFXRt_YDisp[v4] + player_on_screen_pos_y;
 #endif
-      if ((uint16)(v5 + 0x10) < 0x100) {
+      if ((uint16)(v5 + 0x10) < 0x100 || WIDE_ABOVE_TOP((int16)v5)) {  // (the tall view's rows above -16)
         oam[64].ypos = v5;
 #ifdef SMW_GLITCH_FIDELITY
         uint16 v6 = (rom_disp ? SmwRomWord(0xDD4E + r5) : kPlayerGFXRt_XDisp[v4]) + player_on_screen_pos_x;
@@ -6026,6 +6068,7 @@ uint8 PlayerGFXRt_00E45D(uint8 j, uint8 r4, uint8 r5, uint8 r6) {  // 00e45d
           xflag = (v6 >> 8) & 1;
 #endif
         }
+        WIDE_OAM_TOP((j >> 2) + 64, (int16)v5);  // (from window y -16 up: smw_wide.h)
       }
     } else {
       xflag = false;

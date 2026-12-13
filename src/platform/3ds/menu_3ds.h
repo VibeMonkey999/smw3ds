@@ -80,3 +80,17 @@ void Menu_SetOnOverworld(bool on);  // the WORLD cheats only work on the overwor
 // Before every game frame (game mode $0100): the ON/OFF cheats of the CHEATS page are
 // settings (smw.ini); this puts them in the game's RAM.
 void Cheats_BeforeFrame(int game_mode);
+// DEBUG CONTROLS: with DEBUG MODE on, the debug controls on the bottom screen while
+// playing (menu_3ds.c draws them), those of where the game is: a level, the map or a
+// castle's cutscene, with what's on now (the L+A mode, Yoshi's color, the castle).
+enum { kDebugHelpRows = 4 };
+typedef struct DebugHelp {
+  const char *where;                 // "IN A LEVEL"...
+  int n;                             // rows
+  const char *key[kDebugHelpRows];   // the buttons
+  char what[kDebugHelpRows][40];     // what they do
+  const char *note;                  // a line under them, or NULL
+  int id;                            // changes when the text does
+} DebugHelp;
+bool Cheats_DebugHelpOn(void);
+void Cheats_DebugHelp(DebugHelp *h);

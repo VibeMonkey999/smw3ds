@@ -68,6 +68,7 @@ static uint64_t g_gprof_sub_t;
 enum {
   kScreenW = 256,
   kScreenH = 224,
+  kMaxH = 240,  // the picture's height at most (the tall view, smw_wide.h): sizes per-row arrays
   kTargetSize = 256,
   kWideTargetW = 512,  // the main, sub and OBJ targets' width in the widescreen display mode
   kMaxSlots = 8,
@@ -101,7 +102,28 @@ static void InitMorton(void) {
 // The targets are g_tw wide: 256, or kWideTargetW in the widescreen display mode
 // (GpuPpu_SetWideTargets), where both eyes share one set of them (VRAM).
 static int g_vw = kScreenW, g_vl;
+// The same vertically (the tall view, docs/ARCHITECTURE.md "Tall view"): the picture is g_vh
+// rows (224, or 240), the window's 224 lines with g_vt more above them. Picture row p shows
+// window line p - g_vt (rows outside the window: the state of its first or last line), so
+// the vertical scrolls are converted where they are read (FillBand: vscroll = the
+// register - g_vt), sprite y in BuildSprites. Except the status bar: its layer 3 is at
+// picture rows 0 .. g_hud_end - 1 as on the SNES (window line p, Band.l3_off 0), and below
+// it, where p - g_vt is still a status bar line, layer 3 is the one after the IRQ
+// continued up (Band.line3 g_hud_end + 1).
+static int g_vh = kScreenH, g_vt;
+static int g_hud_end;  // the tall view's status bar rows (0: none)
+#ifdef SMW_WIDESCREEN
+_Static_assert((int)kWideViewH <= (int)kMaxH, "the tall picture fits the per-row arrays");
+#endif
 static int g_tw = kTargetSize;
+
+static inline int IntClamp(int v, int lo, int hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+// Floor division (picture rows above the window are negative window rows).
+static inline int FloorDiv(int a, int n) {
+  return a >= 0 ? a / n : -((n - 1 - a) / n);
+}
 
 static inline uint16 *TexBlock(C3D_Tex *tex, int w_tiles, int h_tiles, int tx, int ty) {
   return (uint16 *)tex->data + ((kTexFlipRows ? h_tiles - 1 - ty : ty) * w_tiles + tx) * 64;
@@ -833,14 +855,28 @@ static const uint8 kSpriteSizes[8][2] = {
 // 34 8-pixel slivers, in OAM order from the rotation start. Per screen row we record where
 // drawing stopped: sprites before position limit_pos are drawn, the sprite at limit_pos
 // only its first limit_tiles on-screen slivers, later ones not at all.
-static uint8 g_limit_pos[kScreenH], g_limit_tiles[kScreenH];
+static uint8 g_limit_pos[kMaxH], g_limit_tiles[kMaxH];
 static bool g_any_limit;
 
 typedef struct SpriteInfo {
   int16 x;
-  uint8 y, size;
+  int16 y;             // picture row of the top (SpriteTop)
+  uint8 size;
   bool on_line_range;  // counts toward the limits (x > -size)
 } SpriteInfo;
+
+// A sprite's top as a picture row: OAM y 0xF1..0xFF are above the window (y - 256), 0..0xF0
+// below its top (0xF0: the game's "hidden", below the tall view too; but -16 or higher up
+// where the game marked the slot as a tile there, g_wide_oam_top). Its rows whose window
+// row is past 255 wrap to the window's top, as on the SNES (rows 224..255 aren't shown
+// there, so in a 224-row picture this is the SNES's y mod 256).
+static inline int SpriteTop(int y) {
+  return (y > 0xf0 ? y - 256 : y) + g_vt;
+}
+// Picture row of a sprite row at picture row `pr` (from SpriteTop + its row): wrapped.
+static inline int SpriteRowWrap(int pr) {
+  return pr - g_vt >= 256 ? pr - 256 : pr;
+}
 
 static void ComputeSpriteLimits(const Ppu *ppu, int start, SpriteInfo *info) {
   static uint32 masks[256][4];
@@ -849,11 +885,14 @@ static void ComputeSpriteLimits(const Ppu *ppu, int start, SpriteInfo *info) {
     const SpriteInfo *si = &info[p];
     if (!si->on_line_range)
       continue;
-    for (int r = 0; r < si->size; r++)
-      masks[(uint8)(si->y + r)][p >> 5] |= 1u << (p & 31);
+    for (int r = 0; r < si->size; r++) {
+      int row = SpriteRowWrap(si->y + r);
+      if (row >= 0 && row < g_vh)
+        masks[row][p >> 5] |= 1u << (p & 31);
+    }
   }
   g_any_limit = false;
-  for (int row = 0; row < kScreenH; row++) {
+  for (int row = 0; row < g_vh; row++) {
     g_limit_pos[row] = 255, g_limit_tiles[row] = 0;
     int sprites = 0, tiles = 0;
     for (int w = 0; w < 4 && g_limit_pos[row] == 255; w++) {
@@ -886,13 +925,13 @@ static void ComputeSpriteLimits(const Ppu *ppu, int start, SpriteInfo *info) {
 
 // Screen cells (8x8) covered by sprites of each priority: bit c of g_obj_cells[p][r] =
 // cell (c, r). The OBJ passes draw only these cells instead of whole bands.
-static uint64_t g_obj_cells[4][kScreenH / 8];
+static uint64_t g_obj_cells[4][kMaxH / 8];
 
 static bool g_sprites_move;  // 3D: some sprite has its own shift (the eyes' OBJ textures differ)
 static void LineSpriteInfo(int row, bool *see_through, bool *mode7);
 
 static void MarkObjCells(int prio, int x, int y, int row0, int row1) {
-  int r0 = IntMax(y + row0, 0), r1 = IntMin(y + row1, kScreenH);
+  int r0 = IntMax(y + row0, 0), r1 = IntMin(y + row1, g_vh);
   int x0 = IntMax(x, 0), x1 = IntMin(x + 8, g_vw);
   if (r0 < r1 && x0 < x1) {
     uint64_t cols = ((2ull << ((x1 - 1) >> 3)) - 1) & ~((1ull << (x0 >> 3)) - 1);
@@ -937,7 +976,11 @@ static bool BuildSprites(const Ppu *ppu) {
       x = g_wide_oam_x[(start + p) & 127] + g_vl;
 #endif
     info[p].x = x;
-    info[p].y = ppu->oam[index] >> 8;
+    info[p].y = (int16)SpriteTop(ppu->oam[index] >> 8);
+#ifdef SMW_WIDESCREEN
+    if (g_wide_oam_top[(start + p) & 127])  // a tile above the window at -16 or higher (smw_wide.h)
+      info[p].y = (int16)(g_vt + g_wide_oam_top[(start + p) & 127]);
+#endif
     info[p].size = kSpriteSizes[PPU_objSize(ppu)][(ppu->highOam[index >> 3] >> ((index & 7) + 1)) & 1];
     info[p].on_line_range = x > -info[p].size;
   }
@@ -948,8 +991,8 @@ static bool BuildSprites(const Ppu *ppu) {
     if (!si->on_line_range)
       continue;
     int x = si->x, y = si->y, size = si->size;
-    // Visible rows: screen rows y .. y+size-1 (mod 256), only rows < 224 matter.
-    if (!(y < kScreenH || y + size > 256))
+    // Visible rows: picture rows y .. y+size-1 (wrapped, SpriteRowWrap), rows < g_vh.
+    if (!((y < g_vh && y + size > 0) || y - g_vt + size > 256))
       continue;
     int index = ((start + p) & 127) * 2;
     int oam1 = ppu->oam[index + 1];
@@ -959,8 +1002,10 @@ static bool BuildSprites(const Ppu *ppu) {
     bool hflip = oam1 & 0x4000, vflip = oam1 & 0x8000;
     uint8 code = ObjCode(prio, pal >= 4);
     // See-through: palettes 4-7 where the line has color math on sprites.
-    StereoSprite ss = { (start + p) & 127, oam1 & 0x1ff, pal, prio, x - g_vl, y, size, false, false };
-    LineSpriteInfo(y < kScreenH ? y : 0, &ss.translucent, &ss.mode7);
+    // (3D: the SNES's y in a 224-row picture; in the tall view the window row, signed.)
+    int stereo_y = g_vh == kScreenH ? ppu->oam[index] >> 8 : y - g_vt;
+    StereoSprite ss = { (start + p) & 127, oam1 & 0x1ff, pal, prio, x - g_vl, stereo_y, size, false, false };
+    LineSpriteInfo(y >= 0 && y < g_vh ? y : 0, &ss.translucent, &ss.mode7);
     ss.translucent &= pal >= 4;  // (only palettes 4-7 get color math)
     bool background;
     int depth = Stereo_SpriteDepth(&ss, &background);
@@ -978,8 +1023,11 @@ static bool BuildSprites(const Ppu *ppu) {
         int used_tile = ((((oam1 & 0xff) >> 4) + src_r) << 4) | (((oam1 & 0xf) + src_c) & 0xf);
         int slot = -2;
         for (int wrap = 0; wrap < 2; wrap++) {
-          int sy = y + r8 * 8 - wrap * 256;
-          if (sy <= -8 || sy >= kScreenH)
+          int sy = y + r8 * 8;
+          if (wrap && sy + 8 - g_vt <= 256)
+            break;  // (only a tile reaching past window row 255 wraps)
+          sy -= wrap * 256;
+          if (sy <= -8 || sy >= g_vh)
             continue;
           if (slot == -2 && (slot = GetAtlasSlot(ppu, obj_adr + used_tile * 16, pal)) < 0)
             return false;
@@ -991,7 +1039,7 @@ static bool BuildSprites(const Ppu *ppu) {
           int run = -1;
           for (int r = 0; r <= 8; r++) {
             int row = sy + r;
-            bool ok = r < 8 && row >= 0 && row < kScreenH &&
+            bool ok = r < 8 && row >= 0 && row < g_vh &&
                       (p < g_limit_pos[row] || (p == g_limit_pos[row] && my_sliver < g_limit_tiles[row]));
             if (ok && run < 0)
               run = r;
@@ -1014,8 +1062,11 @@ typedef struct Spans {
 } Spans;
 
 typedef struct Band {
-  int y0, y1;            // screen rows [y0, y1)
-  int line;              // first line (y0 + 1); its registers describe the band
+  int y0, y1;            // screen (picture) rows [y0, y1)
+  int line;              // first line (y0 + 1 - g_vt, within 1..224); its registers describe the band
+  // Layer 3's line and offset (picture row - window row): line and g_vt, except in and
+  // under the tall view's status bar (g_hud_end; GpuPpu_Prepare).
+  int line3, l3_off;
   bool blank;            // forced blank
   bool m7;               // mode 7 (BG1 drawn by RenderMode7Band into g_m7_tex)
   LayerSlot *slot[3];    // BG1..BG3
@@ -1023,6 +1074,7 @@ typedef struct Band {
   uint8 brightness;      // 0..15
   uint8 main, sub;       // enabled layers (bit 0-3 BG1-4, bit 4 OBJ)
   uint8 enabled;         // layers on (TM | TS), whatever the windows hide (bottom_3ds.c)
+  bool l3_hidden;        // tall view: layer 3 left out under the status bar (HideLayer3)
   bool bg3prio;
   uint16 hscroll[3], vscroll[3];
   // Color math
@@ -1052,12 +1104,12 @@ typedef struct Band {
   int m7_step;           // mode 7: |(A, C)| of the matrix (256 = the layer at its normal size)
 } Band;
 
-static Band g_bands[kScreenH];
+static Band g_bands[kMaxH];
 static int g_num_bands;
 // Each screen row's color window (Band.clip, Band.nomath of the line it was built from).
 // A spotlight (the disco-ball room) changes only these from line to line: its ~110
 // one-line bands become a few, and only the clip and no-math passes go row by row.
-static Spans g_row_clip[kScreenH], g_row_nomath[kScreenH];
+static Spans g_row_clip[kMaxH], g_row_nomath[kMaxH];
 
 // For BuildSprites: whether screen row `row` makes sprites see-through (color math on
 // sprites, added and halved: the ghost houses; not the disco-ball room's darkening, which
@@ -1082,6 +1134,11 @@ typedef struct WinRegions {
   uint8 nr, bits;
 } WinRegions;
 
+enum {  // (window 1's registers in PpuLineState.regs)
+  kRegWindow1Left = offsetof(Ppu, window1left) - offsetof(Ppu, inidisp),
+  kRegWindow1Right = offsetof(Ppu, window1right) - offsetof(Ppu, inidisp),
+};
+
 // A window position in the picture. 256 wide: itself. Wide: moved as the game says
 // (g_wide_win_scale, g_wide_win_dx: smw_wide.h, "Windows"), with a left edge at 0 and a
 // right edge at 255 staying the picture's edges.
@@ -1104,6 +1161,11 @@ static inline int WinRight1(int v) {  // (one past the right edge)
   return v + 1;
 }
 
+// Window 1 of the band being made at full resolution (GpuPpu_Prepare, SmwWide_FineWindowRow:
+// the level end's circle and the keyhole in a wide or tall view): its edges in the picture.
+static bool g_win_fine;
+static int g_win_fine_l, g_win_fine_r;
+
 static void CalcWindows(WinRegions *win, const Ppu *ppu, uint layer) {
   uint32 winflags = GET_WINDOW_FLAGS(ppu, layer);
   uint nr = 1;
@@ -1115,6 +1177,8 @@ static void CalcWindows(WinRegions *win, const Ppu *ppu, uint layer) {
   int w1l = WinLeft(ppu->window1left), w1r = WinRight1(ppu->window1right);
   int w2l = WinLeft(ppu->window2left), w2r = WinRight1(ppu->window2right);
   bool w1_ena = (winflags & kWindow1Enabled) && ppu->window1left <= ppu->window1right;
+  if (g_win_fine)
+    w1l = g_win_fine_l, w1r = g_win_fine_r, w1_ena = (winflags & kWindow1Enabled) && w1l < w1r;
   if (w1_ena) {
     if (w1l > win->edges[0]) {
       win->edges[nr] = w1l;
@@ -1217,6 +1281,24 @@ static void LayerSpans(Spans *sp, const Ppu *ppu, int screen, int layer, WinMemo
   *sp = memo->spans[k];
 }
 
+// The window row of layer 3's registers at band b's first row (SmwWide_Layer3Pieces' row):
+// under the status bar its line's; rows outside the window as they are (SmwWide_Layer3Pieces
+// takes them: the overworld's border has its own rows there).
+static inline int Layer3Row(const Band *b) {
+  int r = b->y0 - b->l3_off;
+  return r >= 0 && r < kScreenH ? IntClamp(b->line3 - 1, 0, kScreenH - 1) : r;
+}
+// Picture row - window row of layer l in band b.
+static inline int LayerOff(const Band *b, int l) {
+  return l == 2 ? b->l3_off : g_vt;
+}
+// The picture row of SNES screen row y of layer l in band b (Stereo_LayerWindow's
+// rectangles). Layer 3 in the tall view's levels: rows up to the status bar's end are at
+// their own place (the bar is at rows 0 .., the layer under it starts at g_hud_end).
+static inline int LayerWinRow(const Band *b, int l, int y) {
+  return l == 2 && g_hud_end && y <= g_hud_end ? y : y + LayerOff(b, l);
+}
+
 // Whether the line's registers are something this renderer handles.
 static bool g_mosaic_ok;  // mosaic render targets were created
 static bool g_m7_ok;      // mode 7 textures were created
@@ -1299,7 +1381,7 @@ static void FillBand(Band *b, const Ppu *ppu, const uint16 *cgram) {
   RegionsToSpans(&b->nomath, cwin, math_ok, false);
   b->bg3prio = PPU_bg3priority(ppu) != 0;
   for (int l = 0; l < 3; l++)  // (picture x 0 is window x -g_vl)
-    b->hscroll[l] = (ppu->hScroll[l] - g_vl) & 0x3ff, b->vscroll[l] = ppu->vScroll[l];
+    b->hscroll[l] = (ppu->hScroll[l] - g_vl) & 0x3ff, b->vscroll[l] = ppu->vScroll[l] - g_vt;
   b->math_layers = PPU_mathEnabled(ppu);
   if (b->nomath.n == 1 && b->nomath.x0[0] == 0 && b->nomath.x1[0] == g_vw)
     b->math_layers = 0, b->nomath.n = 0;  // math prevented on the whole line
@@ -1519,7 +1601,7 @@ typedef struct M7Line {
   uint32 x, y, dx, dy;  // position at screen x = 0 and step per pixel (8.8 fixed point)
   uint32 outside;       // positions above this are outside the plane
 } M7Line;
-static M7Line g_m7_lines[kScreenH + 1];
+static M7Line g_m7_lines[kMaxH + 1];
 // Per texture: bit tx of g_m7_blank[t][ty] = block (tx, ty) is known to be all zero.
 static uint32 g_m7_blank[2][kTargetSize / 8];
 
@@ -1537,9 +1619,10 @@ static void SetupMode7Band(const Band *b, const Ppu *ppu) {
   int mosaic_size = PPU_mosaicSize(ppu);
   bool mosaic = PPU_mosaicEnabled(ppu, 0) && mosaic_size > 1;
   bool xflip = PPU_m7xFlip(ppu);
-  for (int line = b->y0 + 1; line <= b->y1; line++) {
-    M7Line *l = &g_m7_lines[line];
-    int y = mosaic ? ppu->mosaicModulo[line] : line;
+  for (int r = b->y0; r < b->y1; r++) {
+    M7Line *l = &g_m7_lines[r + 1];  // (picture row r; its window line: r + 1 - g_vt)
+    int line = r + 1 - g_vt;
+    int y = mosaic ? ppu->mosaicModulo[IntClamp(line, 0, 255)] : line;
     uint32 ry = PPU_m7yFlip(ppu) ? 255 - y : y;
     l->x = (ppu->m7matrix[0] * clippedH & ~63) + (ppu->m7matrix[1] * ry & ~63) +
            (ppu->m7matrix[1] * clippedV & ~63) + (xCenter << 8);
@@ -1601,7 +1684,7 @@ static void RenderMode7Lines(const Ppu *ppu) {
   uint32 *blank = g_m7_blank[g_m7_cur];
   uint8 *written0 = NULL, *written1 = NULL;
   static uint16 mosaic_rows[8][kScreenW];
-  for (int ty = 0; ty < kScreenH / 8; ty++) {
+  for (int ty = 0; ty < g_vh / 8; ty++) {
     const M7Line *lines = &g_m7_lines[ty * 8 + 1];  // texture row r = line - 1
     uint32 x[8], y[8];
     bool any_on = false;
@@ -1710,7 +1793,7 @@ static void BuildBlockDepths(void) {
   // Around the view (widescreen: g_vl left of the SNES window, g_vw wide) and its 3D shifts.
   g_block_x0 = (g_block_l1x - g_vl - 2 * kStereoMaxShift - 16) & ~15;
   g_block_cols = (g_vw + 160) / 16;
-  g_block_y0 = (g_block_l1y - 16) & ~15;
+  g_block_y0 = (g_block_l1y - g_vt - 16) & ~15;
   for (int r = 0; r < kBlockRows; r++) {
     for (int c = 0; c < g_block_cols; c++) {
       int lx = g_block_x0 + c * 16, ly = g_block_y0 + r * 16;
@@ -1938,7 +2021,8 @@ static bool SameButColorWindow(const Band *a, const Band *b) {
       a->bg3prio != b->bg3prio || a->math_on != b->math_on || a->use_sub != b->use_sub ||
       a->half != b->half || a->subtract != b->subtract || a->math_layers != b->math_layers ||
       a->fixed != b->fixed || a->mosaic_n != b->mosaic_n || a->mosaic_layers != b->mosaic_layers ||
-      a->hud != b->hud || a->piece_set != b->piece_set || a->m7_step != b->m7_step || a->alt != b->alt)
+      a->hud != b->hud || a->piece_set != b->piece_set || a->m7_step != b->m7_step || a->alt != b->alt ||
+      a->l3_off != b->l3_off || a->l3_hidden != b->l3_hidden)
     return false;
   for (int l = 0; l < 3; l++)
     if (a->hscroll[l] != b->hscroll[l] || a->vscroll[l] != b->vscroll[l])
@@ -2016,6 +2100,27 @@ static bool SplitPalettes(const PpuCapturedFrame *f, const uint16 **cgram) {
   return true;
 }
 
+// In and under the tall view's status bar (GpuPpu_Prepare): band b without layer 3, or with
+// layer 3 as band t has it (filled from line3), scrolled for its offset (vscroll).
+static void HideLayer3(Band *b) {
+  b->l3_hidden = (b->enabled & 4) != 0;
+  b->main &= ~4, b->sub &= ~4, b->enabled &= ~4;
+  b->vis[0][2].n = b->vis[1][2].n = 0;
+  b->math_layers &= ~4, b->mosaic_layers &= ~4;
+  b->math_on = b->math_layers != 0 && !b->blank;
+}
+
+static void TakeLayer3(Band *b, const Band *t, int vscroll) {
+  b->main = (b->main & ~4) | (t->main & 4), b->sub = (b->sub & ~4) | (t->sub & 4);
+  b->enabled = (b->enabled & ~4) | (t->enabled & 4);
+  b->vis[0][2] = t->vis[0][2], b->vis[1][2] = t->vis[1][2];
+  b->hscroll[2] = t->hscroll[2], b->vscroll[2] = (uint16)vscroll;
+  b->bg3prio = t->bg3prio;
+  b->math_layers = (b->math_layers & ~4) | (t->math_layers & 4);
+  b->math_on = b->math_layers != 0 && !b->blank;
+  b->mosaic_layers = (b->mosaic_layers & ~4) | (t->mosaic_layers & 4);
+}
+
 bool GpuPpu_Prepare(Ppu *ppu) {
   g_gpu_ppu_stats.fail_reason = "";
   if (!g_inited)
@@ -2031,13 +2136,16 @@ bool GpuPpu_Prepare(Ppu *ppu) {
   g_frame_no++;
   g_gpu_ppu_stats.tiles_decoded = g_tiles_decoded = 0;
   int hud_rows = 0;
-  g_vl = 0, g_vw = kScreenW;
+  g_vl = 0, g_vw = kScreenW, g_vt = 0, g_vh = kScreenH;
 #ifdef SMW_WIDESCREEN
   if (g_tw >= kScreenW + g_wide_l + g_wide_r) {  // (else the targets are 256 wide: the window only)
     g_vl = g_wide_l, g_vw = kScreenW + g_wide_l + g_wide_r;
     if (g_vw != kScreenW)
       hud_rows = g_wide_hud_rows;
   }
+  // The tall view, also where the picture stays 256 wide (the targets are 256 rows either way).
+  if (g_wide_t + g_wide_b == kWideTallExtra)
+    g_vt = g_wide_t, g_vh = kWideViewH, hud_rows = g_wide_hud_rows;
 #endif
 
   // Look at each line through the Ppu struct (macros), then put the real state back.
@@ -2050,49 +2158,102 @@ bool GpuPpu_Prepare(Ppu *ppu) {
 #endif
   g_num_bands = 0;
   uint8 obsel = 0;
-  for (int line = 1; line <= kScreenH && ok; line++) {
-    const PpuLineState *ls = &f->lines[line];
-    if (line > 1) {
-      const PpuLineState *prev = &f->lines[line - 1];
-      bool same_pieces = true;
+  // The tall view's status bar (docs/ARCHITECTURE.md, "Tall view"): picture rows before
+  // hud_end show layer 3 from window row p, as on the SNES (offset 0). Below them, where
+  // window row p - g_vt is still one of the bar's, layer 3 is the one after the IRQ (line
+  // hud_end + 1's registers) continued up, except where that shows the bar's tilemap rows
+  // again (SmwWide_TallL3ShowsBar: COURSE CLEAR, messages): there no layer 3.
+  int hud_end = 0;
 #ifdef SMW_WIDESCREEN
-      if (g_vw != kScreenW) {  // (the rows where layer 3's pieces change start a band)
-        memset(cur_pieces, 0, sizeof(cur_pieces));
-        cur_n = SmwWide_Layer3Pieces(line - 1, cur_pieces);
-        same_pieces = cur_n == prev_n && !memcmp(cur_pieces, prev_pieces, sizeof(cur_pieces));
-        memcpy(prev_pieces, cur_pieces, sizeof(cur_pieces)), prev_n = cur_n;
-        piece_set += !same_pieces;
-      }
+  if (g_vh != kScreenH && hud_rows && hud_rows < kScreenH)
+    hud_end = hud_rows;
 #endif
-      if (LineRegsEqual(ls, prev) && same_pieces && g_line_alt[line] == g_line_alt[line - 1] &&
-          f->cgram[ls->cgram_index][0] == f->cgram[prev->cgram_index][0]) {
-        g_bands[g_num_bands - 1].y1 = line;
+  g_hud_end = hud_end;
+  int pline = 0, pline3 = 0, pl3_off = 0;
+  bool pl3_hide = false;
+  for (int p = 0; p < g_vh && ok; p++) {
+    // Picture row p: window line p + 1 - g_vt; above and below the window the state of its
+    // first and last line (HDMA tables are made for 224 lines).
+    int line = IntClamp(p + 1 - g_vt, 1, kScreenH);
+    int l3_off = p < hud_end ? 0 : g_vt, w3 = p - l3_off;
+    bool under = hud_end && p >= hud_end && w3 < hud_end, l3_hide = false;
+    int line3 = IntClamp(under ? hud_end + 1 : w3 + 1, 1, kScreenH);
+#ifdef SMW_WIDESCREEN
+    if (under)
+      l3_hide = SmwWide_TallL3ShowsBar(f->lines[hud_end].regs, f->lines[hud_end + 1].regs, w3 + 1);
+#endif
+    const PpuLineState *ls = &f->lines[line];
+    bool same_pieces = true;
+    // Window 1 at full resolution for this picture row (smw_wide.h, "Windows"): every layer
+    // of the row, layer 3 in and under the status bar too, as the picture has the shape.
+    bool fine = false;
+    int fx0 = 0, fx1 = 0;
+#ifdef SMW_WIDESCREEN
+    if ((g_vw != kScreenW || g_vh != kScreenH) &&
+        SmwWide_FineWindowRow(p - g_vt, ls->regs[kRegWindow1Left], ls->regs[kRegWindow1Right], &fx0, &fx1)) {
+      fine = true;
+      fx0 = IntClamp(fx0 + g_vl, 0, g_vw), fx1 = IntClamp(fx1 + g_vl, 0, g_vw);
+    }
+#endif
+#ifdef SMW_WIDESCREEN
+    if (g_vw != kScreenW) {  // (the rows where layer 3's pieces change start a band)
+      memset(cur_pieces, 0, sizeof(cur_pieces));
+      cur_n = l3_hide ? 0 : SmwWide_Layer3Pieces(w3 >= 0 && w3 < kScreenH ? line3 - 1 : w3, cur_pieces);  // (as Layer3Row)
+      same_pieces = p == 0 || (cur_n == prev_n && !memcmp(cur_pieces, prev_pieces, sizeof(cur_pieces)));
+      memcpy(prev_pieces, cur_pieces, sizeof(cur_pieces)), prev_n = cur_n;
+      piece_set += !same_pieces;
+    }
+#endif
+    if (p > 0) {
+      const PpuLineState *prev = &f->lines[pline];
+      bool same = same_pieces && l3_off == pl3_off && l3_hide == pl3_hide &&
+                  fine == g_win_fine && (!fine || (fx0 == g_win_fine_l && fx1 == g_win_fine_r)) &&
+                  (line == pline || LineRegsEqual(ls, prev)) &&
+                  (line3 == pline3 || (line3 == line && pline3 == pline) ||
+                   LineRegsEqual(&f->lines[line3], &f->lines[pline3])) &&
+                  g_line_alt[line] == g_line_alt[pline] &&
+                  f->cgram[ls->cgram_index][0] == f->cgram[prev->cgram_index][0];
+      pline = line, pline3 = line3, pl3_off = l3_off, pl3_hide = l3_hide;
+      if (same) {
+        g_bands[g_num_bands - 1].y1 = p + 1;
         continue;
       }
     }
+    pline = line, pline3 = line3, pl3_off = l3_off, pl3_hide = l3_hide;
+    g_win_fine = fine, g_win_fine_l = fx0, g_win_fine_r = fx1;  // (CalcWindows, for this band)
     LoadLineRegs(ppu, f, line);
     if (!LineSupported(ppu)) {
       g_gpu_ppu_stats.fail_reason = LineUnsupportedReason(ppu);
       ok = false;
       break;
     }
-    if (line == 1)
+    if (p == 0)
       obsel = ppu->obsel;
     else if (ppu->obsel != obsel && ((ppu->screenEnabled[0] | ppu->screenEnabled[1]) & 0x10))
       ok = false, g_gpu_ppu_stats.fail_reason = "OBSEL changes mid-frame";
     Band *b = &g_bands[g_num_bands++];
-    b->y0 = line - 1, b->y1 = line, b->line = line;
-    b->hud = false, b->piece_set = piece_set, b->alt = g_line_alt[line];
+    b->y0 = p, b->y1 = p + 1, b->line = line, b->line3 = line3, b->l3_off = l3_off;
+    b->hud = false, b->piece_set = piece_set, b->alt = g_line_alt[line], b->l3_hidden = false;
 #ifdef SMW_WIDESCREEN
-    if (line == 1 && g_vw != kScreenW) {
-      memset(prev_pieces, 0, sizeof(prev_pieces));
-      prev_n = cur_n = SmwWide_Layer3Pieces(0, prev_pieces);
-    }
     b->hud = g_vw != kScreenW && cur_n != 0;
 #endif
     FillBand(b, ppu, f->cgram[ls->cgram_index]);
     memset(b->slot, 0, sizeof(b->slot));
+    if (l3_hide) {
+      HideLayer3(b);
+    } else if (line3 != line || l3_off != g_vt) {
+      LoadLineRegs(ppu, f, line3);
+      if (!LineSupported(ppu)) {
+        g_gpu_ppu_stats.fail_reason = LineUnsupportedReason(ppu);
+        ok = false;
+        break;
+      }
+      Band t = *b;
+      FillBand(&t, ppu, f->cgram[f->lines[line3].cgram_index]);
+      TakeLayer3(b, &t, ppu->vScroll[2] - l3_off);
+    }
   }
+  g_win_fine = false;
   PpuFast_RestoreState(ppu, &g_saved);
   GPROF_MARK(kPpuProf_GpuBands);
   if (!ok)
@@ -2121,6 +2282,8 @@ bool GpuPpu_Prepare(Ppu *ppu) {
     for (int l = 0; l < 3; l++) {
       if (!((b->main | b->sub) & (1 << l)))
         continue;
+      if (l == 2 && b->line3 != b->line)  // (in and under the tall view's status bar)
+        LoadLineRegs(ppu, f, b->line3);
       bool alt = b->alt && (l == 2 ? g_alt_diff2 : g_alt_diff4);
       LayerSlot *s = GetSlot(PPU_bgTilemapAdr(ppu, l), PPU_bgTilemapWider(ppu, l) != 0,
                              PPU_bgTilemapHigher(ppu, l) != 0, PPU_bgTileAdr(ppu, l), l == 2 ? 2 : 4, alt);
@@ -2265,12 +2428,17 @@ static void SetDepthCues(bool stereo) {
   for (int i = 0; i < g_num_bands; i++) {
     Band *b = &g_bands[i];
     int deepest = 0;
+    // The tall view's rows under the status bar whose layer 3 is left out (HideLayer3:
+    // COURSE CLEAR, messages) have it on the SNES: the backdrop is dimmed as with it, else
+    // those rows' sky was dimmed less than the rest (Vanilla Secret 3: a more saturated
+    // band: the 8 rows above the bar, which have no layer 3).
+    uint8 shown = b->enabled | (b->l3_hidden ? 4 : 0);
     for (int c = 0; c < kStereo_Classes; c++) {
       bool on = (g_cue_dim || g_cue_blur) && !b->blank && (b->depth.background >> c & 1);
       b->cue[c] = on ? Stereo_CueLevel(b->depth.d[c]) : 0;
       g_cue_blur_any |= g_cue_blur && b->cue[c];
       static const uint8 kClassLayer[kStereo_Classes] = { 0, 1, 1, 2, 2, 4 };  // enum StereoClass
-      if (b->enabled >> kClassLayer[c] & 1)  // (a layer the band shows)
+      if (shown >> kClassLayer[c] & 1)  // (a layer the band shows)
         deepest = IntMax(deepest, b->cue[c]);
     }
     // Rows where the windows hide every layer show the backdrop alone, nothing deep: not
@@ -2490,7 +2658,7 @@ static void UpdateHaze(void) {
   if (!g_haze.settled) {
     int fx = (g_frame_no & 1) * 8, fy = (g_frame_no >> 1 & 1) * 8;
     int i = 0;
-    for (int y = fy; y < kScreenH; y += 16) {
+    for (int y = fy; y < g_vh; y += 16) {
       while (i < g_num_bands && g_bands[i].y1 <= y)
         i++;
       if (i == g_num_bands)
@@ -2762,7 +2930,7 @@ static Bg1Run g_bg1_runs[kBg1RunPool];
 static int g_num_bg1_runs;
 // One entry per first band of a run, layer and priority (a frame with a band per line, the
 // disco-ball room's spotlight or the title's circle, has hundreds of runs).
-static struct { uint32 frame; int16 y1, first, n; uint8 mode; } g_bg1_cache[kScreenH][3][2];
+static struct { uint32 frame; int16 y1, first, n; uint8 mode; } g_bg1_cache[kMaxH][3][2];
 static uint32 g_bg1_cache_frame;
 
 // The runs of layer l of band b (rows b->y0 .. y1) in priority texture `prio`, classified
@@ -2773,7 +2941,7 @@ static const Bg1Run *LayerRuns(const Band *b, int y1, int l, int prio, int mode,
   if (g_bg1_cache_frame != g_frame_no)
     g_bg1_cache_frame = g_frame_no, g_num_bg1_runs = 0;
   int bi = (int)(b - g_bands);
-  if (bi < 0 || bi >= kScreenH || l > 2 || prio > 1)
+  if (bi < 0 || bi >= kMaxH || l > 2 || prio > 1)
     return NULL;
   typeof(g_bg1_cache[0][0][0]) *e = &g_bg1_cache[bi][l][prio];
   if (e->frame == g_frame_no && e->y1 == y1 && e->mode == mode) {
@@ -3088,6 +3256,12 @@ static void AddSplitBlocks(const Band *b, int y1, const Spans *sp, int prio, int
 // fill_edges (a BG layer's mosaic texture): those columns repeat the texture's edge
 // column instead, so a moved layer still reaches the screen's edges.
 static float g_ssq_inv = 1.0f / kTargetSize;  // 1 / the texture's width
+
+// Mosaic textures: the texture row of block row 0 (the tall view's rows above the window
+// have negative block rows: at most 8 / 2).
+static inline int MosaicRow0(void) {
+  return g_vh != kScreenH ? 8 : 0;
+}
 static void AddScreenSpaceQuad(int x0, int y0, int x1, int y1, int dx, float n, float v0, float v1,
                                bool fill_edges) {
   const float inv = g_ssq_inv;
@@ -3385,6 +3559,7 @@ static void DrawPasses(const Pass *passes, size_t num_passes, bool m7, bool sub,
                                                         &wy1, &win_in, &win_out)) {
               // A layer with another depth inside a screen rectangle than outside it
               // (castle cutscenes' picture in its border, the title's logo, the underwater fish).
+              wy0 = LayerWinRow(b, pass->layer, wy0), wy1 = LayerWinRow(b, pass->layer, wy1);  // (window rows)
               int dx_in = win_in == kStereoBandDepth ? b->dx[cls] : Stereo_EyeShift(win_in, g_eye);
               int dx_out = win_out == kStereoBandDepth ? b->dx[cls] : Stereo_EyeShift(win_out, g_eye);
               int L = pass->layer, P = pass->prio;
@@ -3402,28 +3577,35 @@ static void DrawPasses(const Pass *passes, size_t num_passes, bool m7, bool sub,
 #ifdef SMW_WIDESCREEN
               WidePiece lw_pieces[kWideMaxPieces];
               if (b->hud && L == 2)
-                npieces = SmwWide_Layer3Pieces(b->y0, lw_pieces);
+                npieces = SmwWide_Layer3Pieces(Layer3Row(b), lw_pieces);
 #endif
               for (int piece = 0; piece < npieces; piece++) {
-              int pa = 0, pb = g_vw, pdx = 0;
+              int pa = 0, pb = g_vw, pdx = 0, pdy = 0;
 #ifdef SMW_WIDESCREEN
-              if (b->hud && L == 2)
+              if (b->hud && L == 2) {
                 pa = lw_pieces[piece].x0 + g_vl, pb = lw_pieces[piece].x1 + g_vl, pdx = lw_pieces[piece].dx;
+                // (A piece from other rows of the layer, e.g. the tall title's planks at the
+                // picture's top and bottom edges: the band's rows show the layer's lines pdy
+                // further down, so not the band's runs, and the rectangle moves with them.)
+                pdy = lw_pieces[piece].dy;
+              }
 #endif
               wx0 = wx0_s + g_vl + pdx, wx1 = wx1_s + g_vl + pdx;
+              int pwy0 = wy0 - pdy, pwy1 = wy1 - pdy;
               dx_in = dx_in_s + pdx, dx_out = dx_out_s + pdx;
               for (int k = 0; k < sp->n; k++) {
                 int xa = IntMax(sp->x0[k], pa), xb = IntMin(sp->x1[k], pb);
                 if (xa >= xb)
                   continue;
-                if (w_runs && (w_out || (wx0 <= xa && xb <= wx1))) {
+                if (w_runs && !pdy && (w_out || (wx0 <= xa && xb <= wx1))) {
                   AddLayerRuns(b, L, w_runs, w_nruns, w_out ? dx_out : dx_in, -1, xa, xb);
                   continue;
                 }
                 for (int part = 0; part < 3; part++) {  // rows above, in, below the window
                   Band t = *b;
-                  int ya = part == 0 ? t.y0 : part == 1 ? IntMax(t.y0, wy0) : IntMax(t.y0, wy1);
-                  int yb = part == 0 ? IntMin(run_y1, wy0) : part == 1 ? IntMin(run_y1, wy1) : run_y1;
+                  t.vscroll[L] += pdy;
+                  int ya = part == 0 ? t.y0 : part == 1 ? IntMax(t.y0, pwy0) : IntMax(t.y0, pwy1);
+                  int yb = part == 0 ? IntMin(run_y1, pwy0) : part == 1 ? IntMin(run_y1, pwy1) : run_y1;
                   if (ya >= yb)
                     continue;
                   t.y0 = ya;
@@ -3449,14 +3631,19 @@ static void DrawPasses(const Pass *passes, size_t num_passes, bool m7, bool sub,
 #ifdef SMW_WIDESCREEN
               WidePiece pieces[kWideMaxPieces];
               if (b->hud && pass->layer == 2)
-                npieces = SmwWide_Layer3Pieces(b->y0, pieces);
+                npieces = SmwWide_Layer3Pieces(Layer3Row(b), pieces);
 #endif
               for (int piece = 0; piece < npieces; piece++) {
                 int pa = 0, pb = g_vw, pdx = 0, pdy = 0;
 #ifdef SMW_WIDESCREEN
                 if (b->hud && pass->layer == 2) {
-                  pa = pieces[piece].x0 + g_vl, pb = pieces[piece].x1 + g_vl, pdx = pieces[piece].dx;
-                  pdy = pieces[piece].dy;
+                  // (In 3D the piece moves whole with the layer's shift, its edges too: else
+                  // an edge shows a column of the tiles beside it, e.g. the coin's outline
+                  // next to TIME in Iggy's Castle's first room, whose status bar is 1 px
+                  // in front of the screen, issue 20261211-222142.)
+                  int sdx = b->dx[cls];
+                  pa = pieces[piece].x0 + g_vl + sdx, pb = pieces[piece].x1 + g_vl + sdx;
+                  pdx = pieces[piece].dx, pdy = pieces[piece].dy;
                 }
 #endif
                 Band moved_band;  // (a piece from other rows of the layer: not the band's runs)
@@ -3504,12 +3691,15 @@ static void DrawPasses(const Pass *passes, size_t num_passes, bool m7, bool sub,
             g_haze_on = HazeOnSub(b) == sub;
             CueRun(b->cue[cls], &g_mos_tex[pass->layer][pass->prio], false);
             // Screen pixel (x, row r) shows block (x / n, (r + 1) / n): the SNES draws
-            // line r + 1 and mosaic blocks start at lines that are multiples of n.
+            // line r + 1 and mosaic blocks start at lines that are multiples of n. (Tall
+            // view: line r + 1 - the layer's offset, blocks MosaicRow0 rows down.)
             float n = b->mosaic_n, inv = 1.0f / kTargetSize;
+            int voff = LayerOff(b, pass->layer), m0 = MosaicRow0();
             const Spans *sp = &b->vis[sub][pass->layer];
             for (int k = 0; k < sp->n; k++)
               AddScreenSpaceQuad(sp->x0[k], b->y0, sp->x1[k], b->y1, b->dx[cls], n,
-                                 1.0f - (b->y0 + 1) / n * inv, 1.0f - (b->y1 + 1) / n * inv, true);
+                                 1.0f - ((b->y0 + 1 - voff) / n + m0) * inv,
+                                 1.0f - ((b->y1 + 1 - voff) / n + m0) * inv, true);
           }
           if (count)
             Gpu_EndQuads();
@@ -3614,7 +3804,7 @@ static void DrawSpritesToObjTexture(int eye, C3D_RenderTarget *rt) {
   C3D_AlphaTest(false, GPU_ALWAYS, 0);
   Gpu_TexEnvConstant(0);
   Gpu_BeginQuads();
-  for (int r = 0; r < kScreenH / 8; r++) {
+  for (int r = 0; r < g_vh / 8; r++) {
     uint64_t m = g_obj_cells[0][r] | g_obj_cells[1][r] | g_obj_cells[2][r] | g_obj_cells[3][r];
     for (int c = 0; c < 64;) {
       if (!(m >> c & 1)) {
@@ -3723,10 +3913,12 @@ void GpuPpu_ReadBack(uint32 *dst, int which) {
 // g_mos_tex[l][p]: texel (i, k) = the tilemap pixel at the block's top-left corner,
 // (hscroll + i*n, vscroll + k*n), as in the CPU renderer.
 // Blocks [i0, i1) of band b's rows, from the layer scrolled to (hs, vs).
-static void AddMosaicBlocks(const Band *b, const LayerSlot *s, int hs, int vs, int i0, int i1) {
-  int n = b->mosaic_n, W = s->w_tiles * 8, H = s->h_tiles * 8;
-  int k0 = (b->y0 + 1) / n, k1 = b->y1 / n + 1;
-  int sx0 = (hs + i0 * n) & (W - 1), sy0 = (vs + k0 * n) & (H - 1);
+// (voff: the layer's picture row - window row, LayerOff; block row k is drawn at texture row
+// k + MosaicRow0.)
+static void AddMosaicBlocks(const Band *b, const LayerSlot *s, int hs, int vs, int voff, int i0, int i1) {
+  int n = b->mosaic_n, W = s->w_tiles * 8, H = s->h_tiles * 8, m0 = MosaicRow0();
+  int k0 = FloorDiv(b->y0 + 1 - voff, n), k1 = FloorDiv(b->y1 - voff, n) + 1;
+  int sx0 = (hs + i0 * n) & (W - 1), sy0 = (vs + voff + k0 * n) & (H - 1);
   // Split where the source wraps around the tilemap, so coordinates stay in range.
   int iw = (W - sx0 + n - 1) / n, kw = (H - sy0 + n - 1) / n;
   for (int ys = 0; ys < 2; ys++) {
@@ -3741,7 +3933,7 @@ static void AddMosaicBlocks(const Band *b, const LayerSlot *s, int hs, int vs, i
       // the middle of each block's first texel.
       float u0 = (tx - 0.5f * n + 0.5f) / W, u1 = (tx + (ib - ia) * n - 0.5f * n + 0.5f) / W;
       float v0 = 1.0f - (ty - 0.5f * n + 0.5f) / H, v1 = 1.0f - (ty + (kb - ka) * n - 0.5f * n + 0.5f) / H;
-      Gpu_AddQuad(ia, ka, ib, kb, u0, v0, u1, v1);
+      Gpu_AddQuad(ia, ka + m0, ib, kb + m0, u0, v0, u1, v1);
     }
   }
 }
@@ -3760,18 +3952,18 @@ static void RenderMosaicLayer(int l, int p) {
     Gpu_BeginQuads();
 #ifdef SMW_WIDESCREEN
     WidePiece pieces[kWideMaxPieces];
-    int npieces = b->hud && l == 2 ? SmwWide_Layer3Pieces(b->y0, pieces) : 0;
+    int npieces = b->hud && l == 2 ? SmwWide_Layer3Pieces(Layer3Row(b), pieces) : 0;
     // (Widescreen: BG3 in its pieces, as in DrawPasses. A block belongs to the piece its
     // left column is in.)
     for (int k = 0; k < npieces; k++) {
       int xa = IntMax(pieces[k].x0 + g_vl, 0), xb = IntMin(pieces[k].x1 + g_vl, g_vw);
       int i0 = (xa + n - 1) / n, i1 = IntMin((xb + n - 1) / n, cols);
       if (i0 < i1)
-        AddMosaicBlocks(b, s, b->hscroll[l] - pieces[k].dx, b->vscroll[l] + pieces[k].dy, i0, i1);
+        AddMosaicBlocks(b, s, b->hscroll[l] - pieces[k].dx, b->vscroll[l] + pieces[k].dy, LayerOff(b, l), i0, i1);
     }
     if (!npieces)
 #endif
-    AddMosaicBlocks(b, s, b->hscroll[l], b->vscroll[l], 0, cols);
+    AddMosaicBlocks(b, s, b->hscroll[l], b->vscroll[l], LayerOff(b, l), 0, cols);
     Gpu_EndQuads();
   }
 }
@@ -3850,8 +4042,8 @@ typedef struct BandsRecord {
   BandAddFn *add;
   uint32 frame;
   int n;
-  int16 band[kScreenH];
-  int start[kScreenH], count[kScreenH];
+  int16 band[kMaxH];
+  int start[kMaxH], count[kMaxH];
 } BandsRecord;
 static BandsRecord g_bands_rec[10];
 
@@ -3883,7 +4075,7 @@ static void DrawBandsGrouped(BandKeyFn *key, BandSetupFn *setup, BandAddFn *add)
   }
   enum { kHash = 512 };
   static uint32 hkey[kHash], hstamp[kHash], stamp;
-  static int16 hgroup[kHash], first[kScreenH], last[kScreenH], next[kScreenH];
+  static int16 hgroup[kHash], first[kMaxH], last[kMaxH], next[kMaxH];
   int ngroups = 0;
   stamp++;
   for (int i = 0; i < g_num_bands; i++) {
@@ -4097,7 +4289,7 @@ void GpuPpu_Draw(enum DisplayMode mode) {
   // is done (the disco-ball room waited ~4 ms for the left eye's commands).
   // Not with shared targets (widescreen): there only one eye's sprites are drawn here, and
   // starting an idle GPU cost ~1.3 ms of CPU each time on an Old 3DS (a request to the GSP
-  // service, which runs on core 1 next to the audio thread; widescreen 3D title, v0.2.60:
+  // service, which runs on core 1 next to the audio thread; widescreen 3D title, measured:
   // the two starts before the bottom screen 2.6 ms, the one after it, with the GPU busy,
   // 0.1). The sprites go with the left eye's start instead.
   if (moved && !g_shared_eyes && !(g_gpu_skip & kGpuTest_NoEarlyStart)) {
@@ -4151,6 +4343,7 @@ void GpuPpu_Draw(enum DisplayMode mode) {
   uint64_t prof_eyes = PpuFast_ProfileClock();
 #endif
   Video_SetPictureWidth(g_vw);
+  Video_SetPictureHeight(g_vh);
   for (int eye = 0; eye < (moved ? 2 : 1); eye++) {
     uint64_t t_eye = svcGetSystemTick();
     SetEyeShifts(moved ? eye : -1);
@@ -4178,7 +4371,7 @@ void GpuPpu_Draw(enum DisplayMode mode) {
       g_gpu_ppu_stats.early_part[4] += svcGetSystemTick() - t_early;
       // With it, what only needs the left eye: its picture on the top screen and the
       // bottom screen (before, the GPU got those after the right eye, at the frame's end).
-      Video_PresentGpuLeft(mode, &g_main_tex, 1.0f, 1.0f - (float)kScreenH / kTargetSize, 255);
+      Video_PresentGpuLeft(mode, &g_main_tex, 1.0f, 1.0f - (float)g_vh / kTargetSize, 255);
       Gpu_BindQuadProgram();
       uint64_t t_start = svcGetSystemTick();
       if (!(g_gpu_skip & kGpuTest_NoEarlyStart))
@@ -4202,7 +4395,7 @@ void GpuPpu_Draw(enum DisplayMode mode) {
 #endif
   uint64_t t_present = svcGetSystemTick();
   Video_PresentGpu(mode, &g_main_tex, !moved ? NULL : g_shared_eyes ? &g_main_tex : &g_main_tex_r, 1.0f,
-                   1.0f - (float)kScreenH / kTargetSize, 255);
+                   1.0f - (float)g_vh / kTargetSize, 255);
   g_gpu_ppu_stats.present_ticks = svcGetSystemTick() - t_present;
 #ifdef PPU_FAST_PROFILE
   g_ppu_fast_profile[kPpuProf_GpuPresent] += PpuFast_ProfileClock() - prof_present;
@@ -4311,7 +4504,8 @@ static void DrawEye(C3D_RenderTarget *main_rt, C3D_RenderTarget *sub_rt, C3D_Tex
 
 // ---------------------------------------------------------------------------
 // The frame just drawn, for the bottom screen (bottom_3ds.c): valid from GpuPpu_Draw's
-// texture updates until the next GpuPpu_Prepare.
+// texture updates until the next GpuPpu_Prepare. Rows there are the window's (the tall
+// view's picture row - g_vt).
 
 static const Band *BandAt(int row) {
   for (int i = 0; i < g_num_bands; i++)
@@ -4321,7 +4515,7 @@ static const Band *BandAt(int row) {
 }
 
 bool GpuPpu_LineInfo(int row, int layer, GpuPpuLine *out) {
-  const Band *b = BandAt(row);
+  const Band *b = BandAt(row + g_vt);
   if (!b)
     return false;
   out->blank = b->blank;
@@ -4336,9 +4530,11 @@ bool GpuPpu_LineInfo(int row, int layer, GpuPpuLine *out) {
 
 // What band i shows of layer l for GpuPpu_DrawLayer: the band itself, or within the
 // status bar's rows the reference band (the status bar is BG3, which is the background
-// in some levels). NULL: nothing.
+// in some levels; in the tall view also the rows where layer 3 is the status bar's). NULL:
+// nothing.
 static const Band *LayerSource(int i, int l, const Band *ref, int hud_rows) {
-  const Band *b = g_bands[i].y1 <= hud_rows && ref ? ref : &g_bands[i];
+  const Band *g = &g_bands[i];
+  const Band *b = ref && (g->y1 - g_vt <= hud_rows || LayerOff(g, l) != g_vt) ? ref : g;
   return !b->blank && !b->m7 && b->slot[l] && (b->enabled & (1 << l)) ? b : NULL;
 }
 
@@ -4347,7 +4543,7 @@ static bool SameLayerSource(const Band *a, const Band *b, int l) {
 }
 
 void GpuPpu_DrawLayer(int l, int x0, int x1, int ref_row, int hud_rows, bool linear) {
-  const Band *ref = BandAt(ref_row);
+  const Band *ref = BandAt(ref_row + g_vt);
   // (AddLayerBand's blur mode is the top's depth cue pass, whichever ran last: not here.)
   bool layer_blur = g_layer_blur;
   g_layer_blur = false;
@@ -4366,7 +4562,8 @@ void GpuPpu_DrawLayer(int l, int x0, int x1, int ref_row, int hud_rows, bool lin
       if (!src || !src->slot[l]->pixels[p])
         continue;
       Band b = *src;
-      b.y0 = g_bands[i].y0, b.y1 = g_bands[j - 1].y1;
+      b.y0 = g_bands[i].y0 - g_vt, b.y1 = g_bands[j - 1].y1 - g_vt;  // (window rows)
+      b.vscroll[l] += g_vt;
       // (x0, x1 are the bottom screen's 256 columns: the picture's middle ones, which stand
       // still with the view at a level's end, where the SNES window moves on.)
       b.hscroll[l] += (g_vw - kScreenW) / 2;
@@ -4416,7 +4613,7 @@ void GpuPpu_DrawBackdrop(int x0, int x1) {
     uint16 c = ShownBackdrop(&g_bands[i]);
     for (j = i + 1; j < g_num_bands && ShownBackdrop(&g_bands[j]) == c; j++) {}
     Gpu_TexEnvConstant(ColorFromSnes(c, 255));
-    Gpu_DrawQuad(x0, g_bands[i].y0, x1, g_bands[j - 1].y1, 0, 0, 0, 0);
+    Gpu_DrawQuad(x0, g_bands[i].y0 - g_vt, x1, g_bands[j - 1].y1 - g_vt, 0, 0, 0, 0);
   }
 }
 
@@ -4429,10 +4626,15 @@ int GpuPpu_FrameWindowX(void) {
   return (g_vw - kScreenW) / 2;  // (the picture's middle 256 columns, as GpuPpu_DrawLayer)
 }
 
+int GpuPpu_FrameWindowY(void) {
+  return g_vt;
+}
+
 void GpuPpu_FillLayerRows(int l, int ref_row, int y0, int y1) {
-  const Band *ref = BandAt(ref_row);
+  const Band *ref = BandAt(ref_row + g_vt);
   if (!ref || !ref->slot[l] || !g_draw_ppu)
     return;
-  FillVisible(ref->slot[l], g_draw_ppu, y0, y1, ref->hscroll[l], ref->vscroll[l], 0);  // (the picture's columns: more than the window's)
+  int off = LayerOff(ref, l);
+  FillVisible(ref->slot[l], g_draw_ppu, y0 + off, y1 + off, ref->hscroll[l], ref->vscroll[l], 0);  // (the picture's columns: more than the window's)
   FlushStoredBlocks();
 }

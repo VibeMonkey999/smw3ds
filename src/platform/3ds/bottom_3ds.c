@@ -301,9 +301,9 @@ static void BuildMask(void) {
   C3D_FrameDrawOn(g_mask_rt[0]);
   Gpu_SetPixelProjection(128, 128, false);
   C3D_TexBind(0, frame);
-  int wx = GpuPpu_FrameWindowX();
-  Gpu_DrawQuad(0, 0, 128, 112, U(wx - 0.25f, frame->width), V(-0.25f, 256), U(wx + 256 - 0.25f, frame->width),
-               V(224 - 0.25f, 256));
+  int wx = GpuPpu_FrameWindowX(), wy = GpuPpu_FrameWindowY();
+  Gpu_DrawQuad(0, 0, 128, 112, U(wx - 0.25f, frame->width), V(wy - 0.25f, 256), U(wx + 256 - 0.25f, frame->width),
+               V(wy + 224 - 0.25f, 256));
   C3D_TexEnvInit(C3D_GetTexEnv(1));  // stage 1 passes through again
   C3D_TexSetFilter(frame, GPU_NEAREST, GPU_NEAREST);  // as the top screen wants it
   env = C3D_GetTexEnv(0);

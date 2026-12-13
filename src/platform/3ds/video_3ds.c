@@ -356,13 +356,19 @@ size_t Video_GetPixelPitch(void) {
 //
 // The targets keep their pixels between frames, so they're cleared only when the picture
 // doesn't cover them (Original: the black border) and they last held something else.
-static int g_target_mode[3] = { -1, -1, -1 };  // display mode (and picture width) last drawn in g_top, g_top_right, g_top_both
+static int g_target_mode[3] = { -1, -1, -1 };  // display mode (and picture size) last drawn in g_top, g_top_right, g_top_both
 // The picture's width in `tex` (its columns from 0): 256, or more in the widescreen
 // display mode (gpu_ppu.c sets it for its frames; the CPU renderer's are 256).
 static int g_picture_w = kSnesW;
+// Its height: 224, or 240 in the widescreen display mode's tall view (rows from 0, as above).
+static int g_picture_h = kSnesH;
 
 void Video_SetPictureWidth(int w) {
   g_picture_w = w;
+}
+
+void Video_SetPictureHeight(int h) {
+  g_picture_h = h;
 }
 
 // 3D frames of the GPU renderer: both eyes' pictures in one target (g_top_both: the right
@@ -405,7 +411,7 @@ static void DrawFramePicture(int eye, C3D_Tex *tex, float v_top, float v_bottom,
                              enum DisplayMode mode, u8 brightness) {
   C3D_RenderTarget *target = g_both_frame ? g_top_both : eye ? g_top_right : g_top;
   int *last = &g_target_mode[g_both_frame ? 2 : eye];
-  int what = mode == kDisplayMode_Stretched ? (int)mode : (int)mode | g_picture_w << 8;
+  int what = mode == kDisplayMode_Stretched ? (int)mode : (int)mode | g_picture_w << 8 | g_picture_h << 20;
   // (g_top_both: cleared with the left picture, which is drawn first.)
   if (mode != kDisplayMode_Stretched && *last != what && !(g_both_frame && eye))
     C3D_RenderTargetClear(target, C3D_CLEAR_COLOR, 0, 0);  // black
@@ -437,8 +443,8 @@ static void DrawFramePicture(int eye, C3D_Tex *tex, float v_top, float v_bottom,
   case kDisplayMode_Original:
   default: {  // (and Widescreen: 1:1 too, its picture up to the screen's 400 wide)
     C3D_TexSetFilter(tex, GPU_NEAREST, GPU_NEAREST);
-    float x = (kTopW - g_picture_w) / 2, y = (kTopH - kSnesH) / 2;
-    Gpu_DrawQuad(x, y, x + g_picture_w, y + kSnesH, 0, v_top, u1, v_bottom);
+    float x = (kTopW - g_picture_w) / 2, y = (kTopH - g_picture_h) / 2;
+    Gpu_DrawQuad(x, y, x + g_picture_w, y + g_picture_h, 0, v_top, u1, v_bottom);
     break;
   }
   }
@@ -466,7 +472,7 @@ void Video_Present(enum DisplayMode mode) {
     gfxScreenSwapBuffers(GFX_TOP, true);
   }
   g_both_frame = false;
-  g_picture_w = kSnesW;
+  g_picture_w = kSnesW, g_picture_h = kSnesH;
   DrawFramePicture(0, &g_tex, 1.0f, 1.0f - (float)kSnesH / kTexH, mode, 255);
   if (g_stereo)
     DrawFramePicture(1, &g_tex, 1.0f, 1.0f - (float)kSnesH / kTexH, mode, 255);

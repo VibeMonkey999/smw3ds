@@ -6,11 +6,12 @@
 #   tools/wide-levels.sh                       # every level and sublevel number in use
 #   LEVELS="0x105 0x1C9" tools/wide-levels.sh
 #   FRAMES="1960 2500" JOBS=12 tools/wide-levels.sh
+#   TALL=0 LEVELS_DIR=/tmp/l224 tools/wide-levels.sh   # the 224-line picture (tools/wide-pc.sh)
 #
 # Level numbers as in Lunar Magic (--level of tools/ppu-check/ppu_check.c).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/.tools/wide-levels"
+OUT="${LEVELS_DIR:-$ROOT/.tools/wide-levels}"  # LEVELS_DIR=...: another output directory
 JOBS=${JOBS:-$(( $(nproc) - 2 ))}
 read -r F1 F2 <<< "${FRAMES:-1960 2500}"
 if [ -z "${LEVELS:-}" ]; then
@@ -34,7 +35,9 @@ python3 - "$OUT" $LEVELS <<'PY'
 import sys, os, glob
 from PIL import Image, ImageDraw
 out, levels = sys.argv[1], sys.argv[2:]
-cols, rows, w, h = 3, 10, 200, 112
+cols, rows, w = 3, 10, 200
+first = sorted(glob.glob("%s/*/frame_*.png" % out))
+h = Image.open(first[0]).size[1] // 2 if first else 112  # half size: 120 (tall), 112 (TALL=0)
 for s in range(0, len(levels), cols * rows):
     part = levels[s:s + cols * rows]
     sheet = Image.new('RGB', (cols * (2 * w + 6), ((len(part) + cols - 1) // cols) * (h + 12)), (60, 60, 60))

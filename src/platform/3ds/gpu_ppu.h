@@ -16,7 +16,8 @@ bool GpuPpu_Prepare(Ppu *ppu);
 void GpuPpu_Draw(enum DisplayMode mode);
 
 // The frame just drawn (from GpuPpu_Draw until the next GpuPpu_Prepare), for the bottom
-// screen (bottom_3ds.c). Rows are screen rows 0-223.
+// screen (bottom_3ds.c). Rows are the window's rows 0-223 (in the tall view, the picture's
+// rows GpuPpu_FrameWindowY() on).
 typedef struct GpuPpuLine {
   bool blank;
   int brightness;  // 0..15
@@ -33,12 +34,14 @@ bool GpuPpu_LineInfo(int row, int layer, GpuPpuLine *out);
 // the backdrop as the screen shows it, per band.
 void GpuPpu_DrawLayer(int layer, int x0, int x1, int ref_row, int hud_rows, bool linear);
 void GpuPpu_DrawBackdrop(int x0, int x1);
-// The frame just drawn, as GpuPpu_Draw shows it (256x224 at the top of a 256x256 RGBA8
-// texture, top row at v = 1).
+// The frame just drawn, as GpuPpu_Draw shows it (256x224, or 240 rows in the tall view, at
+// the top of a 256x256 RGBA8 texture, top row at v = 1).
 C3D_Tex *GpuPpu_FrameTexture(void);
 // Widescreen: the texture can be wider (its `width`), and the 256 columns the bottom screen
 // works with (the picture's middle ones) start at this column of it.
 int GpuPpu_FrameWindowX(void);
+// The window's first row in it (the tall view: the rows above the window, else 0).
+int GpuPpu_FrameWindowY(void);
 // Decodes the tiles of layer `layer` that rows [y0, y1) show at the band at ref_row's
 // scroll (the top screen only decodes what it shows: other parts can be stale). Before
 // C3D_FrameEnd, like the frame's own texture updates.

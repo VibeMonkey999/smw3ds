@@ -1469,7 +1469,7 @@ void Lm_BufferTilemap_L1_0(void) {
 
   const uint16 *r10 = GetLayerLayoutPtr(0, misc_level_mode_setting);
 
-  uint16 t0 = (mirror_current_layer1_ypos >> 4) - 1 + (blocks_screen_to_place_current_object & 0xf);
+  uint16 t0 = WIDE_LM_ROW((mirror_current_layer1_ypos >> 4) - 1, mirror_current_layer1_ypos, 0) + (blocks_screen_to_place_current_object & 0xf);
   if (sign16(t0))
     return;  // lm fix
 
@@ -1500,7 +1500,7 @@ void Lm_BufferTilemap_L1_1(void) {
     return;
 
   const uint16 *r10 = GetLayerLayoutPtr(0, misc_level_mode_setting);
-  uint16 t0 = (mirror_current_layer1_ypos >> 4) - 1 + (blocks_screen_to_place_current_object & 0xf);
+  uint16 t0 = WIDE_LM_ROW((mirror_current_layer1_ypos >> 4) - 1, mirror_current_layer1_ypos, 0) + (blocks_screen_to_place_current_object & 0xf);
   if (sign16(t0))  // lm fix
     return;
 
@@ -1545,6 +1545,10 @@ void LmHook_BufferScrollingTiles_L2_Background(void) {
     v1 += 2;
   } while (--v0);
   uint16 r8 = (mirror_current_layer2_ypos - 16 + 16 * (blocks_screen_to_place_current_object & 0xF)) & 0x1F0;
+#ifdef SMW_WIDESCREEN
+  if (SmwWide_LmTall())  // (tall view: from the view's top row, smw_wide.h)
+    r8 = 16 * (WIDE_LM_ROW(0, mirror_current_layer2_ypos, 0) + (blocks_screen_to_place_current_object & 0xF)) & 0x1F0;
+#endif
   lm_vram_upload_enable_6 = (4 * r8) & 0x3FF | 0x3800;
   Lm_CopyToVramBufD_6(plo, phi, r8, r10);
   Lm_SetupLmVramDma_6();
@@ -1558,7 +1562,7 @@ void LmHook_BufferScrollingTiles_L2_1(void) {
 
   uint16 r3 = (misc_level_tileset_setting == 3 ? 0x1000 : 0);
 
-  uint16 t0 = (mirror_current_layer2_ypos >> 4) - 1 + (blocks_screen_to_place_current_object & 0xf);
+  uint16 t0 = WIDE_LM_ROW((mirror_current_layer2_ypos >> 4) - 1, mirror_current_layer2_ypos, 0) + (blocks_screen_to_place_current_object & 0xf);
   if (sign16(t0))
     return;  // lm fix
 
@@ -1587,7 +1591,7 @@ void LmHook_BufferScrollingTiles_L2_7(void) {
   const uint16 *r10 = GetLayerLayoutPtr(1, misc_level_mode_setting);
   uint16 r3 = (misc_level_tileset_setting == 3 ? 0x1000 : 0);
 
-  uint16 t0 = (mirror_current_layer2_ypos >> 4) - 1 + (blocks_screen_to_place_current_object & 0xf);
+  uint16 t0 = WIDE_LM_ROW((mirror_current_layer2_ypos >> 4) - 1, mirror_current_layer2_ypos, 0) + (blocks_screen_to_place_current_object & 0xf);
   lm_vram_upload_enable_6 = (t0 << 6) & 0x3ff | 0x3800;
 
   const uint8 *plo = g_ram + r10[(t0 & 0x1f0) >> 4];
@@ -1611,7 +1615,7 @@ void LmFunc_UpdateTilemapA_0(void) {
   const uint8 *plo = g_ram + r10[t1];
   const uint8 *phi = g_ram + r10[t1] + 0x10000;
 
-  uint16 r8 = mirror_current_layer1_ypos & 0x3FF0;
+  uint16 r8 = WIDE_LM_COLROWS(mirror_current_layer1_ypos & 0x3FF0, mirror_current_layer1_ypos);
   lm_vram_upload_enable_12 |= (4 * r8) & 0x3C0;
   LmFunc_CopyTilemapA_12(plo, phi, r8 | v2 & 0xF);
   Lm_SetupLmVramDma_12();
@@ -1620,7 +1624,7 @@ void LmFunc_UpdateTilemapA_0(void) {
 void LmFunc_UpdateTilemapB_0(void) {
   const uint16 *r10 = GetLayerLayoutPtr(0, misc_level_mode_setting);
   uint16 v0;
-  uint16 v4 = kLm10B483[lm_arr1831b[1] >> 1] + (mirror_current_layer1_ypos >> 4);
+  uint16 v4 = WIDE_LM_ROW(kLm10B483[lm_arr1831b[1] >> 1] + (mirror_current_layer1_ypos >> 4), mirror_current_layer1_ypos, (lm_arr1831b[1] >> 1) * 240);
   lm_vram_upload_enable_0 = (v4 << 6) & 0x3FF | 0x3000;
   if ( (mirror_current_layer1_xpos & 0x8000) != 0 || (v0 = (mirror_current_layer1_xpos >> 4) + WIDE_LM_COL(-2, 0), (int16)v0 < 0) )
     v0 = 0;
@@ -1637,7 +1641,7 @@ void LmFunc_UpdateTilemapB_0(void) {
 
 void LmFunc_UpdateTilemapB_7(void) {
   const uint16 *r10 = GetLayerLayoutPtr(0, misc_level_mode_setting);
-  uint16 v0 = kLm10B483[lm_arr1831b[1] >> 1] + (mirror_current_layer1_ypos >> 4);
+  uint16 v0 = WIDE_LM_ROW(kLm10B483[lm_arr1831b[1] >> 1] + (mirror_current_layer1_ypos >> 4), mirror_current_layer1_ypos, (lm_arr1831b[1] >> 1) * 240);
   lm_vram_upload_enable_0 = (v0 << 6) & 0x3FF | 0x3000;
   Lm_SetupPipeTiles(v0 >> 4);
   uint16 t1 = (v0 & 0x1f0) >> 4;
@@ -1658,7 +1662,7 @@ void LmFunc_UpdateTilemapC_0(void) {
   const uint8 *plo = g_ram + r10[t1];
   const uint8 *phi = g_ram + r10[t1] + 0x10000;
 
-  uint16 r8 = mirror_current_layer2_ypos & 0x3FF0;
+  uint16 r8 = WIDE_LM_COLROWS(mirror_current_layer2_ypos & 0x3FF0, mirror_current_layer2_ypos);
   lm_vram_upload_enable_16 |= (4 * r8) & 0x3C0;
   LmFunc_CopyTilemapC_12(plo, phi, r8 | v2 & 0xF, r3);
   Lm_SetupLmVramDma_16();
@@ -1668,6 +1672,10 @@ void LmFunc_UpdateTilemapD_0(void) {
   const uint8 *phi = g_ram + 0x1c300, *plo = g_ram + 0x1bc00;
   const uint16 *r10 = LmHook_CustomBgMap16();
   uint16 r8 = ((mirror_current_layer2_ypos & 0xFFF0) + 16 * kLm10B483[lm_arr1831b[3] >> 1]) & 0x1F0;
+#ifdef SMW_WIDESCREEN
+  if (SmwWide_LmTall())  // (tall view: the view's top / bottom row, smw_wide.h)
+    r8 = 16 * WIDE_LM_ROW(0, mirror_current_layer2_ypos, (lm_arr1831b[3] >> 1) * 240) & 0x1F0;
+#endif
   lm_vram_upload_enable_6 = (4 * r8) & 0x3FF | 0x3800;
   Lm_CopyToVramBufD_6(plo, phi, r8, r10);
   Lm_SetupLmVramDma_6();
@@ -1678,7 +1686,7 @@ void LmFunc_UpdateTilemapD_1(void) {
 
   uint16 r3 = (misc_level_tileset_setting == 3 ? 0x1000 : 0);
 
-  uint16 t0 = kLm10B483[lm_arr1831b[3] >> 1] + ((int16)mirror_current_layer2_ypos >> 4);
+  uint16 t0 = WIDE_LM_ROW(kLm10B483[lm_arr1831b[3] >> 1] + ((int16)mirror_current_layer2_ypos >> 4), mirror_current_layer2_ypos, (lm_arr1831b[3] >> 1) * 240);
   if (sign16(t0))
     return;  // lm fix
 
@@ -1699,7 +1707,7 @@ void LmFunc_UpdateTilemapD_1(void) {
 void LmFunc_UpdateTilemapD_2(void) {
   const uint16 *r10 = GetLayerLayoutPtr(1, misc_level_mode_setting);
   uint16 r3 = (misc_level_tileset_setting == 3 ? 0x1000 : 0);
-  uint16 t0 = kLm10B483[lm_arr1831b[3] >> 1] + (mirror_current_layer2_ypos >> 4);
+  uint16 t0 = WIDE_LM_ROW(kLm10B483[lm_arr1831b[3] >> 1] + (mirror_current_layer2_ypos >> 4), mirror_current_layer2_ypos, (lm_arr1831b[3] >> 1) * 240);
   lm_vram_upload_enable_6 = (t0 << 6) & 0x3ff | 0x3800;
   const uint8 *plo = g_ram + r10[(t0 & 0x1f0) >> 4];
   const uint8 *phi = g_ram + r10[(t0 & 0x1f0) >> 4] + 0x10000;
@@ -1953,8 +1961,8 @@ void LmHook_CheckIfLevelTilemapsNeedScrollUpdate(void) {
     LmFunc_UpdateTilemapA();
   }
   t = lm_arr1831b[1] >> 1;
-  if ((mirror_current_layer1_ypos & 0xFFF0) != lm_arr1830b[t + 2]) {
-    lm_arr1830b[t + 2] = mirror_current_layer1_ypos & 0xFFF0;
+  if (WIDE_LM_YKEY(mirror_current_layer1_ypos & 0xFFF0, mirror_current_layer1_ypos, t) != lm_arr1830b[t + 2]) {
+    lm_arr1830b[t + 2] = WIDE_LM_YKEY(mirror_current_layer1_ypos & 0xFFF0, mirror_current_layer1_ypos, t);
     lm_arr1830b[(t ^ 1) + 2] = -1;
     LmFunc_UpdateTilemapB();
   }
@@ -1965,8 +1973,8 @@ void LmHook_CheckIfLevelTilemapsNeedScrollUpdate(void) {
     LmFunc_UpdateTilemapC();
   }
   t = lm_arr1831b[3] >> 1;
-  if ((mirror_current_layer2_ypos & 0xFFF0) != lm_arr1830b[t + 6]) {
-    lm_arr1830b[t + 6] = mirror_current_layer2_ypos & 0xFFF0;
+  if (WIDE_LM_YKEY(mirror_current_layer2_ypos & 0xFFF0, mirror_current_layer2_ypos, t) != lm_arr1830b[t + 6]) {
+    lm_arr1830b[t + 6] = WIDE_LM_YKEY(mirror_current_layer2_ypos & 0xFFF0, mirror_current_layer2_ypos, t);
     lm_arr1830b[(t ^ 1) + 6] = -1;
     LmFunc_UpdateTilemapD();
   }

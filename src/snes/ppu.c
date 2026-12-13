@@ -84,10 +84,49 @@ void ppu_saveload(Ppu *ppu, SaveLoadInfo *sli) {
 }
 
 #ifdef PPU_WIDE
+static void PpuWideFineRow(Ppu *ppu, int w);
 void PpuSetExtraSideSpace(Ppu *ppu, int left, int right) {
   ppu->extraLeftCur = left, ppu->extraRightCur = right;
   ppu->extraLeftRight = kPpuExtraLeftRight;
 }
+#endif
+
+#ifdef PPU_TALL
+// The tall view (docs/ARCHITECTURE.md, "Tall view"; only tools/wide-pc.sh builds): a picture
+// of 240 rows. Row p shows window line p - g_wide_t + 1 (1-based) with that line's registers
+// and CGRAM (lines 1 / 224's for the rows above / below the window), sprites at OAM y +
+// g_wide_t, and the status bar's layer 3 at rows 0 .. g_wide_hud_rows - 1 (as on the SNES).
+// While g_wide_t and g_wide_b are 0 the 224 lines are drawn as they come, at rows
+// kPpuTallTop .. kPpuTallTop + 223 (the picture centered, black above and below). Else each
+// line's registers and CGRAM are kept, and all 240 rows are drawn with line 224.
+extern uint8 g_wide_t, g_wide_b, g_wide_hud_rows;
+bool SmwWide_TallL3ShowsBar(const uint8 *bar, const uint8 *post, int y);  // smw_wide.h
+enum { kPpuTallTop = 8, kPpuTallRegs = PPU_SAVESTATE_REGS_SIZE };
+static bool g_ppu_tall;  // this frame's picture is tall (set at line 0)
+static int g_ppu_row;    // the picture row PpuDrawWholeLine writes
+static uint8 g_ppu_tall_regs[225][kPpuTallRegs];
+static uint16 g_ppu_tall_cgram[225][256];
+// Layer 3 of the row being drawn: kPpuTallL3Same (from the row's line), kPpuTallL3None, or
+// kPpuTallL3Line: line g_ppu_tall_l3_line with line g_ppu_tall_l3_regs's registers (the
+// status bar's lines at their place, and the layer 3 after the IRQ continued up below it).
+enum { kPpuTallL3Same, kPpuTallL3None, kPpuTallL3Line };
+static int g_ppu_tall_l3, g_ppu_tall_l3_line, g_ppu_tall_l3_regs;
+static inline int PpuTallClampLine(int y) {
+  return y < 1 ? 1 : y > 224 ? 224 : y;
+}
+// The mosaic's rows (anchored at line 0 as upstream's mosaicModulo, which stops there).
+static inline int PpuTallMosaicY(Ppu *ppu, int y) {
+  if (y >= 0)
+    return ppu->mosaicModulo[y];
+  int mod = ppu->lastMosaicModulo ? ppu->lastMosaicModulo : 1;
+  return y - ((y % mod) + mod) % mod;
+}
+static void PpuTallDrawFrame(Ppu *ppu);
+#define PPU_DST_ROW(y) g_ppu_row
+#define PPU_MOSAIC_Y(ppu, y) PpuTallMosaicY(ppu, y)
+#else
+#define PPU_DST_ROW(y) ((y) - 1)
+#define PPU_MOSAIC_Y(ppu, y) (ppu)->mosaicModulo[y]
 #endif
 
 void PpuBeginDrawing(Ppu *ppu, uint8_t *pixels, size_t pitch, uint32_t render_flags) {
@@ -134,6 +173,9 @@ void ppu_runLine(Ppu* ppu, int line) {
     ppu->rangeOver = false;
     ppu->timeOver = false;
     ppu->evenFrame = !ppu->evenFrame;
+#ifdef PPU_TALL
+    g_ppu_tall = (g_wide_t | g_wide_b) != 0;
+#endif
   } else {  
 #ifdef PPU_FAST_RENDERER
     // The 3DS build uses its own optimised copy of the renderer below
@@ -142,6 +184,18 @@ void ppu_runLine(Ppu* ppu, int line) {
       PpuFast_RunLine(ppu, line);
       return;
     }
+#endif
+#ifdef PPU_TALL
+    if (line > 224)
+      return;  // (an overscan frame's lines: not in the picture)
+    if (g_ppu_tall) {
+      memcpy(g_ppu_tall_regs[line], &ppu->inidisp, kPpuTallRegs);
+      memcpy(g_ppu_tall_cgram[line], ppu->cgram, sizeof(ppu->cgram));
+      if (line == 224)
+        PpuTallDrawFrame(ppu);
+      return;
+    }
+    g_ppu_row = line - 1 + kPpuTallTop;
 #endif
     // Cache the brightness computation
     if (PPU_brightness(ppu) != ppu->lastBrightnessMult) {
@@ -158,6 +212,9 @@ void ppu_runLine(Ppu* ppu, int line) {
     ClearBackdrop(&ppu->objBuffer);
     ppu->lineHasSprites = !PPU_forcedBlank(ppu) && ppu_evaluateSprites(ppu, line - 1);
 
+#ifdef PPU_WIDE
+    PpuWideFineRow(ppu, line - 1);
+#endif
     if (g_new_ppu) {
       PpuDrawWholeLine(ppu, line);
     } else {
@@ -186,9 +243,23 @@ static inline int PpuWideWinPos(int v, int lo, int hi) {
   v = v * g_wide_win_scale + g_wide_win_dx;
   return v < lo ? lo : v > hi ? hi : v;
 }
+// Window 1 at full resolution in this picture row (SmwWide_FineWindowRow: the level end's
+// circle and the keyhole in a wide or tall view), set per row from the row's own registers
+// (PpuWideFineRow), so also for the status bar's layer 3 drawn with its line's.
+bool SmwWide_FineWindowRow(int w, uint8 l8, uint8 r8, int *x0, int *x1);
+static bool g_ppu_fine;
+static int g_ppu_fine_l, g_ppu_fine_r;
+static void PpuWideFineRow(Ppu *ppu, int w) {
+  g_ppu_fine = SmwWide_FineWindowRow(w, ppu->window1left, ppu->window1right, &g_ppu_fine_l, &g_ppu_fine_r);
+}
+static inline int PpuWideClamp(int v, int lo, int hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
 #define PPU_WIN_EXTRA(layer, extra) (extra)
-#define W1L (ppu->window1left <= g_wide_win_open_l ? win->edges[0] : PpuWideWinPos(ppu->window1left, win->edges[0], window_right))
-#define W1R (ppu->window1right >= g_wide_win_open_r ? window_right : PpuWideWinPos(ppu->window1right + 1, win->edges[0], window_right))
+#define W1L (g_ppu_fine ? PpuWideClamp(g_ppu_fine_l, win->edges[0], window_right) : \
+             ppu->window1left <= g_wide_win_open_l ? win->edges[0] : PpuWideWinPos(ppu->window1left, win->edges[0], window_right))
+#define W1R (g_ppu_fine ? PpuWideClamp(g_ppu_fine_r, win->edges[0], window_right) : \
+             ppu->window1right >= g_wide_win_open_r ? window_right : PpuWideWinPos(ppu->window1right + 1, win->edges[0], window_right))
 #define W2L (ppu->window2left <= g_wide_win_open_l ? win->edges[0] : PpuWideWinPos(ppu->window2left, win->edges[0], window_right))
 #define W2R (ppu->window2right >= g_wide_win_open_r ? window_right : PpuWideWinPos(ppu->window2right + 1, win->edges[0], window_right))
 // Layer 3 in pieces (PpuDrawBackgrounds): the columns to draw and their shift.
@@ -220,6 +291,10 @@ static void PpuWindows_Calc(PpuWindows *win, Ppu *ppu, uint layer) {
   uint i, j;
   int t;
   bool w1_ena = (winflags & kWindow1Enabled) && ppu->window1left <= ppu->window1right;
+#ifdef PPU_WIDE
+  if (g_ppu_fine)
+    w1_ena = (winflags & kWindow1Enabled) && g_ppu_fine_l < g_ppu_fine_r;
+#endif
   if (w1_ena) {
     if (W1L > win->edges[0]) {
       win->edges[nr] = W1L;
@@ -400,12 +475,20 @@ static void PpuDrawBackground_2bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
   PpuWindows win;
   IS_SCREEN_WINDOWED(ppu, sub, layer) ? PpuWindows_Calc(&win, ppu, layer) : PpuWindows_Clear(&win, ppu, layer);
 #ifdef PPU_WIDE
-  if (g_ppu_wide_x1 > g_ppu_wide_x0) {  // a piece: inside the layer's (unwindowed) width only
+  if (g_ppu_wide_x1 > g_ppu_wide_x0) {  // a piece: the layer's window regions in its columns
     int a = g_ppu_wide_x0 < win.edges[0] ? win.edges[0] : g_ppu_wide_x0;
     int b = g_ppu_wide_x1 > win.edges[win.nr] ? win.edges[win.nr] : g_ppu_wide_x1;
     if (a >= b)
       return;
-    win.nr = 1, win.bits = 0, win.edges[0] = a, win.edges[1] = b;
+    int16 edges[6] = { (int16)a };
+    uint8 bits = 0, n = 0;
+    for (uint r = 0; r < win.nr; r++) {
+      int x0 = win.edges[r] > a ? win.edges[r] : a, x1 = win.edges[r + 1] < b ? win.edges[r + 1] : b;
+      if (x0 < x1)
+        bits |= ((win.bits >> r) & 1) << n, edges[++n] = x1;
+    }
+    memcpy(win.edges, edges, sizeof(edges));
+    win.nr = n, win.bits = bits;
     y += g_ppu_wide_dy;
   }
 #endif
@@ -510,7 +593,7 @@ static void PpuDrawBackground_4bpp_mosaic(Ppu *ppu, uint y, bool sub, uint layer
     return;  // layer is completely hidden
   PpuWindows win;
   IS_SCREEN_WINDOWED(ppu, sub, layer) ? PpuWindows_Calc(&win, ppu, layer) : PpuWindows_Clear(&win, ppu, layer);
-  y = ppu->mosaicModulo[y] + ppu->vScroll[layer];
+  y = PPU_MOSAIC_Y(ppu, y) + ppu->vScroll[layer];
   int sc_offs = PPU_bgTilemapAdr(ppu, layer) + (((y >> 3) & 0x1f) << 5);
   if ((y & 0x100) && PPU_bgTilemapHigher(ppu, layer))
     sc_offs += PPU_bgTilemapWider(ppu, layer) ? 0x800 : 0x400;
@@ -569,7 +652,7 @@ static void PpuDrawBackground_2bpp_mosaic(Ppu *ppu, int y, bool sub, uint layer,
     return;  // layer is completely hidden
   PpuWindows win;
   IS_SCREEN_WINDOWED(ppu, sub, layer) ? PpuWindows_Calc(&win, ppu, layer) : PpuWindows_Clear(&win, ppu, layer);
-  y = ppu->mosaicModulo[y] + ppu->vScroll[layer];
+  y = PPU_MOSAIC_Y(ppu, y) + ppu->vScroll[layer];
   int sc_offs = PPU_bgTilemapAdr(ppu, layer) + (((y >> 3) & 0x1f) << 5);
   if ((y & 0x100) && PPU_bgTilemapHigher(ppu, layer))
     sc_offs += PPU_bgTilemapWider(ppu, layer) ? 0x800 : 0x400;
@@ -681,7 +764,7 @@ static void PpuDrawBackground_mode7(Ppu *ppu, uint y, bool sub, PpuZbufType z) {
   clippedV = (clippedV & 0x2000) ? (clippedV | ~1023) : (clippedV & 1023);
   uint8 mosaic_enabled = PPU_mosaicEnabled(ppu, 0);
   if (mosaic_enabled)
-    y = ppu->mosaicModulo[y];
+    y = PPU_MOSAIC_Y(ppu, y);
   uint32 ry = PPU_m7yFlip(ppu) ? 255 - y : y;
   uint32 m7startX = (ppu->m7matrix[0] * clippedH & ~63) + (ppu->m7matrix[1] * ry & ~63) +
     (ppu->m7matrix[1] * clippedV & ~63) + (xCenter << 8);
@@ -789,6 +872,18 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
     else
       PpuDrawBackground_4bpp(ppu, y, sub, 1, 0xb100, 0x7100);
 
+#ifdef PPU_TALL
+    // The status bar's layer 3 at its own place (PpuTallDrawFrame): its line's registers.
+    if (g_ppu_tall_l3 == kPpuTallL3None)
+      return;
+    uint8 tall_regs[kPpuTallRegs];
+    if (g_ppu_tall_l3 == kPpuTallL3Line) {
+      memcpy(tall_regs, &ppu->inidisp, kPpuTallRegs);
+      memcpy(&ppu->inidisp, g_ppu_tall_regs[PpuTallClampLine(g_ppu_tall_l3_regs)], kPpuTallRegs);
+      y = g_ppu_tall_l3_line;
+      mosaic_size = PPU_mosaicSize(ppu) > 1;
+    }
+#endif
     uint bg3prio = PPU_bg3priority(ppu) ? 0xf200 : 0x3200;
 #ifdef PPU_WIDE
     WidePiece wide_pieces[12];
@@ -797,7 +892,13 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
     if (mosaic_size && PPU_mosaicEnabled(ppu, 2))
       PpuDrawBackground_2bpp_mosaic(ppu, y, sub, 2, bg3prio, 0x1200);
 #ifdef PPU_WIDE
+#ifdef PPU_TALL  // (under the status bar: the pieces of the registers' line; rows outside the
+                 // window as they are: SmwWide_Layer3Pieces takes them, the overworld's border has rows there)
+    else if ((wide_n = SmwWide_Layer3Pieces((g_ppu_tall_l3 == kPpuTallL3Line ?
+                                             PpuTallClampLine(g_ppu_tall_l3_regs) : y) - 1, wide_pieces)) != 0) {
+#else
     else if ((wide_n = SmwWide_Layer3Pieces(y - 1, wide_pieces)) != 0) {
+#endif
       for (int i = 0; i < wide_n; i++) {
         g_ppu_wide_x0 = wide_pieces[i].x0, g_ppu_wide_x1 = wide_pieces[i].x1, g_ppu_wide_dx = wide_pieces[i].dx;
         g_ppu_wide_dy = wide_pieces[i].dy;
@@ -808,6 +909,10 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
 #endif
     else
       PpuDrawBackground_2bpp(ppu, y, sub, 2, bg3prio, 0x1200);
+#ifdef PPU_TALL
+    if (g_ppu_tall_l3 == kPpuTallL3Line)
+      memcpy(&ppu->inidisp, tall_regs, kPpuTallRegs);
+#endif
 #ifdef PPU_MODE3
   } else if (PPU_mode(ppu) == 3) {
     // Mode 3, front to back: OBJ 3, BG1 high, OBJ 2, BG2 high, OBJ 1, BG1 low, OBJ 0, BG2
@@ -830,7 +935,7 @@ static void PpuDrawBackgrounds(Ppu *ppu, int y, bool sub) {
 
 static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
   if (PPU_forcedBlank(ppu)) {
-    uint8 *dst = &ppu->renderBuffer[(y - 1) * ppu->renderPitch];
+    uint8 *dst = &ppu->renderBuffer[PPU_DST_ROW(y) * ppu->renderPitch];
     size_t n = sizeof(uint32) * (256 + ppu->extraLeftRight * 2);
     memset(dst, 0, n);
     return;
@@ -862,7 +967,7 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
   uint32 cw_clip_math = ((cwin.bits & kCwBitsMod[PPU_clipMode(ppu)]) ^ kCwBitsMod[PPU_clipMode(ppu) + 4]) |
     ((cwin.bits & kCwBitsMod[PPU_preventMathMode(ppu)]) ^ kCwBitsMod[PPU_preventMathMode(ppu) + 4]) << 8;
 
-  uint32 *dst = (uint32*)&ppu->renderBuffer[(y - 1) * ppu->renderPitch], *dst_org = dst;
+  uint32 *dst = (uint32*)&ppu->renderBuffer[PPU_DST_ROW(y) * ppu->renderPitch], *dst_org = dst;
 
   dst += (ppu->extraLeftRight - ppu->extraLeftCur);
 
@@ -937,10 +1042,22 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
   for(int i = 0; i < 128; i++) {
     uint8_t y = ppu->oam[index] >> 8;
     // check if the sprite is on this line and get the sprite size
+#ifdef PPU_TALL
+    // The tall picture: OAM y 0xF1-0xFF above line 0 (y - 256), 0xF0 (hidden) below the view,
+    // or -16 and higher up where the game marked the slot as a tile there (smw_wide.h).
+    extern int8_t g_wide_oam_top[128];
+    int row = !g_ppu_tall ? (uint8_t)(line - y) : g_wide_oam_top[index >> 1] ? line - g_wide_oam_top[index >> 1] :
+              line - (y <= 0xf0 ? y : y - 256);
+#else
     uint8_t row = line - y;
+#endif
     int spriteSize = spriteSizes[PPU_objSize(ppu)][(ppu->highOam[index >> 3] >> ((index & 7) + 1)) & 1];
     int spriteHeight = PPU_objInterlace(ppu) ? spriteSize / 2 : spriteSize;
+#ifdef PPU_TALL
+    if((unsigned)row < (unsigned)spriteHeight) {
+#else
     if(row < spriteHeight) {
+#endif
       // in y-range, get the x location, using the high bit as well
       int x = ppu->oam[index] & 0xff;
       x |= ((ppu->highOam[index >> 3] >> (index & 7)) & 1) << 8;
@@ -1008,6 +1125,54 @@ static bool ppu_evaluateSprites(Ppu* ppu, int line) {
   }
   return tilesFound != 0;
 }
+
+#ifdef PPU_TALL
+static void PpuTallDrawFrame(Ppu *ppu) {
+  int t = g_wide_t, hud = g_wide_hud_rows, rows = 224 + g_wide_t + g_wide_b;
+  for (int p = 0; p < rows && p < 240; p++) {
+    int y = p - t + 1, s = PpuTallClampLine(y);  // the row's window line, whose registers
+    int y3 = y, s3 = s;                          // layer 3's line, whose registers
+    bool l3_none = false;
+    if (hud && hud < 224) {  // the status bar (window lines 1 .. hud) at rows 0 .. hud - 1, as on the SNES
+      if (p < hud) {
+        y3 = s3 = p + 1;
+      } else if (y <= hud) {  // (a status bar line under it: the layer 3 after the IRQ continued
+        s3 = hud + 1;         // up, where that doesn't show the bar's rows again)
+        l3_none = SmwWide_TallL3ShowsBar(g_ppu_tall_regs[hud], g_ppu_tall_regs[hud + 1], y);
+      }
+    }
+    memcpy(&ppu->inidisp, g_ppu_tall_regs[s], kPpuTallRegs);
+    memcpy(ppu->cgram, g_ppu_tall_cgram[s], sizeof(ppu->cgram));
+    PpuWideFineRow(ppu, p - t);
+    g_ppu_tall_l3 = kPpuTallL3Same;
+    if (l3_none) {
+      g_ppu_tall_l3 = kPpuTallL3None;
+    } else if (y3 != y || s3 != s) {
+      g_ppu_tall_l3 = kPpuTallL3Line, g_ppu_tall_l3_line = y3, g_ppu_tall_l3_regs = s3;
+      // Color math on layer 3's pixels as on its line.
+      uint8 l3_cgadsub = g_ppu_tall_regs[PpuTallClampLine(s3)][offsetof(Ppu, cgadsub) - offsetof(Ppu, inidisp)];
+      ppu->cgadsub = (ppu->cgadsub & ~4) | (l3_cgadsub & 4);
+    }
+    // As ppu_runLine
+    if (PPU_brightness(ppu) != ppu->lastBrightnessMult) {
+      uint8_t ppu_brightness = PPU_brightness(ppu);
+      ppu->lastBrightnessMult = ppu_brightness;
+      for (int i = 0; i < 32; i++)
+        ppu->brightnessMultHalf[i * 2] = ppu->brightnessMultHalf[i * 2 + 1] = ppu->brightnessMult[i] =
+        ((i << 3) | (i >> 2)) * ppu_brightness / 15;
+      memset(&ppu->brightnessMult[32], ppu->brightnessMult[31], 31);
+    }
+    ClearBackdrop(&ppu->objBuffer);
+    ppu->lineHasSprites = !PPU_forcedBlank(ppu) && ppu_evaluateSprites(ppu, p - t);
+    g_ppu_row = p;
+    PpuDrawWholeLine(ppu, y);
+  }
+  g_ppu_tall_l3 = kPpuTallL3Same;
+  g_ppu_fine = false;
+  memcpy(&ppu->inidisp, g_ppu_tall_regs[224], kPpuTallRegs);
+  memcpy(ppu->cgram, g_ppu_tall_cgram[224], sizeof(ppu->cgram));
+}
+#endif
 
 static uint16_t ppu_getVramRemap(Ppu* ppu) {
   uint16_t adr = ppu->vramPointer;

@@ -31,6 +31,7 @@ enum {
   kSmwCheat_MoonJump = 8,       // holding a jump button in the air keeps rising
   kSmwCheat_ItemBoxLock = 0x10, // the item box stays at kSmwRam_cheat_item_box (dropping keeps it)
   kSmwCheat_SuperSpeed = 0x20,  // the player moves twice as far sideways each frame
+  kSmwCheat_DebugMode = 0x40,   // the ROM's debug code at $00:CC84: hold L, press A in a level
   // Not a menu toggle: set by Cheat_UnlockAllLevels, cleared when the reloaded overworld
   // has its paths (SMW_CHEAT_OW_LAYER1_LOADED), which then opens every walkable direction.
   kSmwCheat_OpenPathsPending = 0x80,
@@ -63,6 +64,12 @@ void Cheat_SuperSpeedStep(void);
     if (SMW_CHEAT_ON(kSmwCheat_SuperSpeed) && !player_wall_walk_status) \
       Cheat_SuperSpeedStep(); \
   } while (0)
+// Debug mode: PlayerState00's debug code that the ROM skips with a BRA at $00:CC84.
+// Holding L and pressing A steps debug_free_movement ($1E01) through 0-2 (the game does
+// that anyway); 1: P-meter and cape flight always full, 2: free movement with the d-pad
+// (Y faster), invincible, the rest of PlayerState00 skipped (Cheat_DebugMovement true).
+bool Cheat_DebugMovement(void);
+#define SMW_CHEAT_DEBUG_MOVEMENT() (SMW_CHEAT_ON(kSmwCheat_DebugMode) && Cheat_DebugMovement())
 void Cheat_OverworldLayer1Loaded(void);
 // End of LoadOverworldLayer1AndEvents: layer 1 now has every path the events reveal.
 #define SMW_CHEAT_OW_LAYER1_LOADED() do { \
@@ -74,6 +81,7 @@ void Cheat_OverworldLayer1Loaded(void);
 #define SMW_CHEAT_MOON_JUMP() do {} while (0)
 #define SMW_CHEAT_ITEM_BOX_LOCK() do {} while (0)
 #define SMW_CHEAT_SUPER_SPEED() do {} while (0)
+#define SMW_CHEAT_DEBUG_MOVEMENT() 0
 #define SMW_CHEAT_OW_LAYER1_LOADED() do {} while (0)
 #endif
 // Glitch fidelity (docs/CHEATS.md): invalid values (power-up, item box, Yoshi color,
