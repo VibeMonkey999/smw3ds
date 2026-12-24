@@ -471,7 +471,7 @@ picture with the border continued to the screen's edges, and some screens stay 2
   (the goal, a boss) doesn't narrow the picture.
 - While a picture fades out (modes 0x0B, 0x0F, 0x10, 0x15, 0x16) it keeps its width.
 - All of these rooms (levels) are 240 lines tall all the same, except the entrance scenes
-  (castle gate, ghost house door, no-Yoshi sign): see "Tall view".
+  (castle gate, ghost house door, no-Yoshi sign) and the bonus game: see "Tall view".
 
 ### Game code hooks
 - **Tile columns** (`CalculateRowOrColumnOfTilemapToUpdate`, `SmwWide_TileCol0`): the game
@@ -760,7 +760,8 @@ lines natively, 1:1, instead of 224 lines with 8-line bars. The same model as th
   when it loads (`$1412` = 0, bit 2 of `$7F:9C7F`, `kWideRam_FixedY`, next to the fixed-room
   bit) or a mode 7 room — it is a single picture made for 224 lines with its floor at the
   window's bottom, so all 16 lines go above the window (`g_wide_t` 16, `g_wide_b` 0; at a
-  level's top the clamp still stops it): Yoshi's House, bonus and item rooms, the rooms before a boss, and the bosses' mode 7 rooms (Iggy / Larry,
+  level's top the clamp still stops it): Yoshi's House, item rooms (not the bonus game: it
+  stays 224, below), the rooms before a boss, and the bosses' mode 7 rooms (Iggy / Larry,
   Morton / Roy / Ludwig, Reznor, Bowser: lava, floor and Bowser's roof stay at the bottom as
   on the SNES, below the roof was nothing; above is the status bar's black or Bowser's
   sky; rows above the window take line 1's state and the plane's math goes on upwards).
@@ -825,7 +826,12 @@ lines natively, 1:1, instead of 224 lines with 8-line bars. The same model as th
   above were the scene's walls and sky, fine in the PC renderer; on the 3DS the top row of
   the picture showed stray background pixels (Azahar, Iggy's Castle). 25 rooms in a
   `tools/wide-levels.sh` survey (every castle, fortress and ghost house entrance, the sign
-  rooms), nothing else changed. Wide rooms without vertical scrolling were surveyed (2026-12-10,
+  rooms), nothing else changed. The bonus game too (the user, 2026-12-24: "missing tiles
+  on the top of the screen. Maybe it shouldnt have the full height"): its room (level
+  0x000/0x100) has no tiles above the window, so the 16 lines there showed only the
+  background behind its striped frame. It is noted while it loads (`NoteRoom`: loaded with
+  `flag_active_bonus_game` on, bit 3 of `$7F:9C7F`, `kWideRam_BonusGame`): the flag itself
+  comes on in the level before, at the 100th bonus star. Wide rooms without vertical scrolling were surveyed (2026-12-10,
   `tools/wide-levels.sh`: 30 at y 0xC0, a few at 0): the extra rows are the level's own
   (backgrounds, ground, pipes), so they are tall too, 8 / 8.
   The level's modes 0x12-0x14 (preparation, fade in, level); fades out keep the height.

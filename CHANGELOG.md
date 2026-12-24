@@ -2,6 +2,17 @@
 All notable changes to Super Mario World 3DS, newest first; you need your own Super Mario World ROM to play (see [docs/SETUP.md](docs/SETUP.md)).
 1.1.0 is the first release with ready-made builds. The version before it that was made public, 1.0.5, was published as source code only; the 1.1.0 changes below are those since 1.0.5.
 
+## [1.2.1] - 2026-12-24
+A small fix to 1.2.0's tall widescreen view.
+
+### Fixed
+- Widescreen: the bonus game (after 100 bonus stars) no longer shows missing tiles at
+  the top of the screen. Its room was made for the SNES's 224 lines, so like the castle
+  and ghost house entrance scenes it keeps them, with black bars above and below.
+
+### Known issues
+- The known issues of 1.1.0 still apply (see its section in CHANGELOG.md).
+
 ## [1.2.0] - 2026-12-13
 The headline of this release is the **tall widescreen view**: in the *Widescreen* display
 mode the game now fills all 240 lines of the top screen, not only its width. It also

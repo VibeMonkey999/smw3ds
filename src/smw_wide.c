@@ -25,15 +25,18 @@ static void FineWindowsOff(void);
 // around the window's middle, stopped at the level's edges.
 // Kept in RAM (so in save states), in spare bits of the Luigi byte (smw_rtl.h): this room's
 // picture stays 256 wide because its camera doesn't move sideways (see SmwWide_Update), and
-// its camera doesn't move up or down (vertical scrolling off: TallRows).
-enum { kWideRam = 0x19C7F, kWideRam_FixedRoom = 2, kWideRam_FixedY = 4 };
+// its camera doesn't move up or down (vertical scrolling off: TallRows), it is the bonus game.
+enum { kWideRam = 0x19C7F, kWideRam_FixedRoom = 2, kWideRam_FixedY = 4, kWideRam_BonusGame = 8 };
 
-// Decided while a room loads (modes 0x11 - 0x13), from its scroll settings.
+// Decided while a room loads (modes 0x11 - 0x13), from its scroll settings. The bonus game:
+// the room loaded while its flag ($1425) is on (LoadLevel's kLoadLevel_BonusLevelSublevelsLo);
+// the flag already comes on in the level before, when the 100th bonus star is counted.
 static void NoteRoom(void) {
   bool fixed = !flag_layer1_horiz_scroll_level_setting && !l1_l2_scroll_spr_spriteid[0];
   bool fixed_y = !flag_layer1_vert_scroll_level_setting;
-  g_ram[kWideRam] = (g_ram[kWideRam] & ~(kWideRam_FixedRoom | kWideRam_FixedY)) |
-                    (fixed ? kWideRam_FixedRoom : 0) | (fixed_y ? kWideRam_FixedY : 0);
+  g_ram[kWideRam] = (g_ram[kWideRam] & ~(kWideRam_FixedRoom | kWideRam_FixedY | kWideRam_BonusGame)) |
+                    (fixed ? kWideRam_FixedRoom : 0) | (fixed_y ? kWideRam_FixedY : 0) |
+                    (flag_active_bonus_game ? kWideRam_BonusGame : 0);
 }
 
 static void LevelExtras(int *l, int *r) {
@@ -317,6 +320,10 @@ static int TallRows(void) {
   // kEntranceData_*), played as player state 0x0A until the scene fades out. Made for the
   // SNES's 224 lines: they keep the bars (the user, 2026-12-11).
   if (player_current_state == 0x0A)
+    return -1;
+  // The bonus game's room (0x000/0x100): its striped frame stops at the window's top, the 16
+  // lines above showed only the background behind it. 224 lines too (the user, 2026-12-24).
+  if (g_ram[kWideRam] & kWideRam_BonusGame)
     return -1;
   int h = LevelHeight();
   if (h < kWideViewH)
